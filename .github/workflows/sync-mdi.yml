@@ -1,0 +1,81 @@
+name: Sync Material Design Icons
+
+# Keeps the bundled MDI font and its name table on the latest release of @mdi/font and @mdi/svg,
+# both from the same version (scripts/update_mdi.py). Opens or updates one pull request; never merges.
+
+on:
+  schedule:
+    - cron: "23 6 1 * *" # the 1st of each month, 06:23 UTC
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "MDI release, e.g. 7.4.47 (empty: the latest)"
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: sync-mdi
+  cancel-in-progress: false
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Set up Python
+        run: uv python install 3.13
+
+      - name: Update from the release
+        id: sync
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          uv run --no-project python scripts/update_mdi.py ${VERSION:+--version "$VERSION"}
+          version=$(python3 -c "import json; print(json.load(open('src/odl_renderer/assets/materialdesignicons-version.json'))['version'])")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ -z "$(git status --porcelain -- src/odl_renderer/assets)" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Test the new icons
+        if: steps.sync.outputs.changed == 'true'
+        run: |
+          uv sync --all-extras
+          uv run pytest tests/ -q --ignore=tests/visual/
+
+      - name: Open or update the pull request
+        if: steps.sync.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v8
+        with:
+          # The default token is enough: the suite already ran on the new icons above, and no PR is
+          # opened when it fails. A PR opened with it shows no Tests/Lint checks (GitHub starts no
+          # workflows from the default token's events). Optional: an MDI_SYNC_TOKEN secret (GitHub
+          # App or fine-grained token, contents and pull-requests write) is used instead when set,
+          # and then those checks run too.
+          token: ${{ secrets.MDI_SYNC_TOKEN || github.token }}
+          branch: chore/sync-mdi
+          delete-branch: true
+          add-paths: src/odl_renderer/assets
+          commit-message: "feat(icons): update the bundled Material Design Icons to ${{ steps.sync.outputs.version }}"
+          title: "Update the bundled Material Design Icons to ${{ steps.sync.outputs.version }}"
+          body: |
+            `scripts/update_mdi.py` took the font from `@mdi/font` ${{ steps.sync.outputs.version }} and the icon names
+            from `@mdi/svg` ${{ steps.sync.outputs.version }}, so the two match. Icon names take precedence over
+            aliases. The test suite passed on the new files, including the check that every name has a glyph in the font.
+
+            Release notes: https://pictogrammers.com/docs/library/mdi/releases/changelog-mdi/
+
+            Visual snapshots are not run in CI: if any of them draws an icon, run `uv run pytest tests/visual/` locally.

@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.5.17](https://github.com/OpenDisplay/odl-renderer/compare/odl-renderer-v0.5.16...odl-renderer-v0.5.17) (2026-12-06)
+
+
+### Bug Fixes
+
+* **deps:** depend on python-resize-image, which provides resizeimage ([503e197](https://github.com/OpenDisplay/odl-renderer/commit/503e1979af66b4ee9094a4efcac50b0c7c3b226c))
+* **icons:** draw each MDI icon by its own name, from one MDI release ([484ee06](https://github.com/OpenDisplay/odl-renderer/commit/484ee06cc9faacab2752af74eae1b621c537d328))
+
+
+### Continuous Integration
+
+* list the icon names an MDI update removes or redirects in the sync PR ([c448776](https://github.com/OpenDisplay/odl-renderer/commit/c4487767bd32fb11c4e91181262fe7d97daf2f7f))
+* open a pull request when a new MDI release is out ([205839d](https://github.com/OpenDisplay/odl-renderer/commit/205839d18d332d30d85c3906bcd3d7c356ba8ad9))
+
 ## [0.5.16](https://github.com/OpenDisplay/odl-renderer/compare/odl-renderer-v0.5.15...odl-renderer-v0.5.16) (2026-11-09)
 
 

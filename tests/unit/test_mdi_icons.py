@@ -1,4 +1,4 @@
-"""The bundled MDI font and name table: one release, real names before aliases."""
+"""The bundled MDI font and name table."""
 
 from __future__ import annotations
 
@@ -23,17 +23,16 @@ def _update_mdi():
     return module
 
 
-# Names that are also another icon's alias in MDI 7.4.47; each must draw its own icon (#45 in
-# OpenDisplay/Home_Assistant_Integration: help drew a lifebuoy, cart a go-kart, water waves).
+# Each of these is also another icon's alias (help: lifebuoy, cart: go-kart, water: waves).
 OWN_CODEPOINTS = {
-    "help": "F02D6",  # alias of lifebuoy, handshake
-    "cart": "F0110",  # alias of go-kart
-    "water": "F058C",  # alias of waves, wave, liquid-spot
-    "fire": "F0238",  # alias of smoke
-    "printer": "F042A",  # alias of tray and its variants
-    "cellphone": "F011C",  # alias of devices
-    "battery": "F0079",  # alias of fuel-cell
-    "diamond": "F0B8A",  # alias of rhombus
+    "help": "F02D6",
+    "cart": "F0110",
+    "water": "F058C",
+    "fire": "F0238",
+    "printer": "F042A",
+    "cellphone": "F011C",
+    "battery": "F0079",
+    "diamond": "F0B8A",
     "arrow-left": "F004D",
     "lifebuoy": "F087E",
     "waves": "F078D",
@@ -46,8 +45,6 @@ def test_an_icon_name_draws_its_own_icon_not_the_one_it_is_an_alias_of(name: str
 
 
 def test_every_name_has_a_glyph_in_the_bundled_font() -> None:
-    # The font and the names come from one release (scripts/update_mdi.py). A table newer than the
-    # font leaves names that draw nothing: the table from 7.3.96 had 38 with the 7.2.96 font.
     font = ImageFont.truetype(str(ASSETS / "materialdesignicons-webfont.ttf"), 16)
     empty = [name for name, cp in _get_mdi_index().items() if font.getmask(chr(int(cp, 16))).getbbox() is None]
     assert not empty, f"{len(empty)} icon names have no glyph in the font, e.g. {empty[:5]}"
@@ -74,3 +71,22 @@ def test_an_alias_never_replaces_an_icon_name_whatever_the_order() -> None:
         "lifebuoy": "F087E",
         "question-mark": "F02D6",
     }
+
+
+def test_the_summary_lists_removed_and_moved_names() -> None:
+    old = {"abc": "F0002", "help": "F087E", "invoice-add": "F1A68", "home": "F02DC"}
+    new = {"abc": "F0001", "alphabetical": "F0001", "help": "F02D6", "home": "F02DC"}
+
+    meta = [
+        {"name": "alphabetical", "codepoint": "F0001", "aliases": ["abc"]},
+        {"name": "help", "codepoint": "F02D6", "aliases": []},
+        {"name": "home", "codepoint": "F02DC", "aliases": []},
+    ]
+
+    summary = _update_mdi().summarize(old, new, meta)
+
+    assert summary.startswith("1 names added, 1 removed, 2 now draw another icon.")
+    assert "- `invoice-add`" in summary
+    assert "| `abc` | F0002 | F0001 (`alphabetical`) |" in summary
+    assert "| `help` | F087E | F02D6 (`help`) |" in summary
+    assert "`home`" not in summary

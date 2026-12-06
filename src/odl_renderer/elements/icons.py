@@ -1,8 +1,7 @@
 """Icon element handlers using Material Design Icons.
 
-This module provides icon rendering using the bundled MDI font: 7,000+ icons, see
-https://pictogrammers.com/library/mdi/. The font and its name table come from one release
-(``scripts/update_mdi.py``).
+This module provides icon rendering using the bundled MDI font (https://pictogrammers.com/library/mdi/),
+updated by ``scripts/update_mdi.py``.
 """
 
 from __future__ import annotations

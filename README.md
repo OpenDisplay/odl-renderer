@@ -741,7 +741,7 @@ Straight line between two points with optional dashing.
 
 ## Icons
 
-Icons use the bundled [Material Design Icons](https://pictogrammers.com/library/mdi/) font (7,000+ icons). Pass the icon name with or without the `mdi:` prefix.
+Icons use the bundled [Material Design Icons](https://pictogrammers.com/library/mdi/) font (7,000+ icons; the release is in `src/odl_renderer/assets/materialdesignicons-version.json`, kept current by a monthly workflow). Pass the icon name with or without the `mdi:` prefix. A name MDI lists as another icon's alias still draws the icon of that name: `help` is the question mark, not the lifebuoy.
 
 ### `icon`
 

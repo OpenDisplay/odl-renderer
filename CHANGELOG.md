@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.18](https://github.com/OpenDisplay/odl-renderer/compare/odl-renderer-v0.5.17...odl-renderer-v0.5.18) (2026-12-14)
+
+
+### Bug Fixes
+
+* draw icons without anti-aliasing ([d69a518](https://github.com/OpenDisplay/odl-renderer/commit/d69a518fc95029317a81716b514cb9dd049890df))
+
 ## [0.5.17](https://github.com/OpenDisplay/odl-renderer/compare/odl-renderer-v0.5.16...odl-renderer-v0.5.17) (2026-12-06)
 
 

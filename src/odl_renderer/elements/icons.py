@@ -105,13 +105,15 @@ def draw_icon(ctx: DrawingContext, element: dict[str, Any]) -> None:
     stroke_fill = ctx.colors.resolve(element.get("stroke_fill", "white"))
 
     draw = ImageDraw.Draw(ctx.img)
+    # Set on the draw object: draw.text() takes a fontmode keyword without
+    # complaint and ignores it, which leaves grey anti-aliased edges.
+    draw.fontmode = "1"
     draw.text(
         (x, y),
         char,
         font=font,
         fill=color,
         anchor=anchor,
-        fontmode="1",
         stroke_width=stroke_width,
         stroke_fill=stroke_fill,
     )
@@ -155,6 +157,7 @@ def draw_icon_sequence(ctx: DrawingContext, element: dict[str, Any]) -> None:
 
     font = _get_mdi_font(size)
     draw = ImageDraw.Draw(ctx.img)
+    draw.fontmode = "1"
 
     current_x, current_y = x_start, y_start
     max_x, max_y = x_start, y_start
@@ -176,7 +179,6 @@ def draw_icon_sequence(ctx: DrawingContext, element: dict[str, Any]) -> None:
             font=font,
             fill=color,
             anchor=anchor,
-            fontmode="1",
             stroke_width=stroke_width,
             stroke_fill=stroke_fill,
         )

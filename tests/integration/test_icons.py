@@ -51,6 +51,19 @@ class TestIconElement:
                 elements=[{"type": "icon", "value": MDI_ICON, "x": 50, "y": 50, "size": 24, "anchor": "unknown"}],
             )
 
+    async def test_icon_is_not_antialiased(self):
+        """Icons are drawn in the fill colour only, like text.
+
+        Grey edge pixels turn into speckles once the image is dithered for an
+        e-paper panel.
+        """
+        image = await generate_image(
+            width=100,
+            height=100,
+            elements=[{"type": "icon", "value": MDI_ICON, "x": 10, "y": 10, "size": 60}],
+        )
+        assert {color for _, color in image.convert("RGB").getcolors()} == {(0, 0, 0), (255, 255, 255)}
+
     async def test_icon_invalid_name_raises(self):
         with pytest.raises(ValueError):
             await generate_image(
@@ -113,3 +126,12 @@ class TestIconSequenceElement:
             ],
         )
         assert image.size == (200, 200)
+
+    async def test_icon_sequence_is_not_antialiased(self):
+        """Icons in a sequence are drawn in the fill colour only."""
+        image = await generate_image(
+            width=200,
+            height=100,
+            elements=[{"type": "icon_sequence", "x": 10, "y": 10, "size": 60, "icons": [MDI_ICON, MDI_ICON]}],
+        )
+        assert {color for _, color in image.convert("RGB").getcolors()} == {(0, 0, 0), (255, 255, 255)}

@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.5.19](https://github.com/OpenDisplay/odl-renderer/compare/odl-renderer-v0.5.18...odl-renderer-v0.5.19) (2026-12-20)
+
+
+### Features
+
+* accept icons drawn in one fixed colour ([97228b4](https://github.com/OpenDisplay/odl-renderer/commit/97228b423387f41f8d064cbb05d9fb21a37366b7))
+* accept icons whose paths are nested in groups ([479c33c](https://github.com/OpenDisplay/odl-renderer/commit/479c33cce948a8181d8db9bc0ead41e0ba6760df))
+* build an icon font from path data ([9770cc3](https://github.com/OpenDisplay/odl-renderer/commit/9770cc3807968be3d82841beebbc246562ad32c9))
+* convert icons that use the even-odd fill rule ([09421c9](https://github.com/OpenDisplay/odl-renderer/commit/09421c96cf694d184c0c1b16e88f65adaa4fcdcd))
+* download and cache Iconify icon sets ([ea67f10](https://github.com/OpenDisplay/odl-renderer/commit/ea67f109fcabeaa100fdf0bd12382bce6bfbfacd))
+* parse Iconify icon sets into path data ([1b23469](https://github.com/OpenDisplay/odl-renderer/commit/1b23469e5187a13d54396160a65c9c080ee03c17))
+* render icons from caller-supplied icon sets ([6501d76](https://github.com/OpenDisplay/odl-renderer/commit/6501d769df62f5225a77d98d1e8098bce6c940d4))
+* share loaded icon sets per cache directory ([4245cc4](https://github.com/OpenDisplay/odl-renderer/commit/4245cc4c5eb5391f22a1d320795d3812c96bdde2))
+
+
+### Bug Fixes
+
+* harden icon set building and caching ([40bf70c](https://github.com/OpenDisplay/odl-renderer/commit/40bf70c6f94473780667a5d2136c19d4b70bd8eb))
+
+
+### Documentation
+
+* add a custom icon set example and list which sets convert ([d7585a2](https://github.com/OpenDisplay/odl-renderer/commit/d7585a28ed265976328203bd8fc43c9324848ec1))
+* add Custom Brand Icons to the icon set example ([6effe9d](https://github.com/OpenDisplay/odl-renderer/commit/6effe9d612a28b4149d98e44fd017814564a1f40))
+* add icon sets design and implementation plan ([ce4ddb9](https://github.com/OpenDisplay/odl-renderer/commit/ce4ddb91fc6b6a87f33f195a85d6ade1da6ce4e2))
+* document custom icon sets and pin fidelity against MDI ([95307e0](https://github.com/OpenDisplay/odl-renderer/commit/95307e0e1dbf3f90f5b388b8b503864bc220a14c))
+* show one subject across four icon sets in the README example ([1d0792a](https://github.com/OpenDisplay/odl-renderer/commit/1d0792a52ede1aa514b6a901ab7e74cb98368182))
+
 ## [0.5.18](https://github.com/OpenDisplay/odl-renderer/compare/odl-renderer-v0.5.17...odl-renderer-v0.5.18) (2026-12-14)
 
 

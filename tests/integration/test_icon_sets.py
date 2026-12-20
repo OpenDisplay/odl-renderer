@@ -174,3 +174,8 @@ async def test_sequence_raises_for_broken_icon_font():
     element = {"type": "icon_sequence", "icons": ["bad:x"], "x": 0, "y": 0, "size": 16}
     with pytest.raises(ValueError, match="Failed to load icon font"):
         await _render([element], icon_sets={"bad": broken})
+
+
+@pytest.mark.parametrize("codepoint", ["zz", "", "-5", "FFFFFFFFFF", None, 5])
+def test_unusable_index_entries_count_as_missing(codepoint):
+    assert IconSet(b"", {"x": codepoint}).char("x") is None

@@ -20,7 +20,7 @@ from PIL import ImageOps
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
-from odl_renderer import generate_image
+from odl_renderer import IconSet, generate_image, load_iconify_set
 
 OUTPUT_DIR = Path(__file__).parent.parent / "docs" / "screenshots"
 README_PATH = Path(__file__).parent.parent / "README.md"
@@ -31,6 +31,8 @@ ELEMENT_HEADING_RE = re.compile(r"^### `([a-z_]+)`$")
 # A yaml block, optionally named by a `<!-- screenshot: name -->` comment on the line before.
 # The first block of a section without a name is the example of the element itself.
 CODE_BLOCK_RE = re.compile(r"(?:<!-- screenshot: ([a-z_]+) -->\n)?```yaml\n(.*?)```", re.DOTALL)
+# Icon sets named by an example (e.g. "maki:cafe") are downloaded here on first use.
+ICON_SET_CACHE_DIR = Path.home() / ".cache" / "odl-renderer" / "icon_sets"
 DLIMG_REAL_URL = "https://picsum.photos/seed/odl/200/150"
 
 
@@ -87,6 +89,18 @@ def parse_element_examples(readme: str) -> dict[str, Any]:
     return examples
 
 
+async def load_icon_sets(elements: list[Any], session: aiohttp.ClientSession) -> dict[str, IconSet]:
+    """Load every non-MDI icon set the elements name, keyed by its Iconify prefix."""
+    values: list[Any] = []
+    for element in elements:
+        values.append(element.get("value") if element.get("type") == "icon" else None)
+        values.extend(element.get("icons", []) if element.get("type") == "icon_sequence" else [])
+    prefixes = {value.partition(":")[0] for value in values if isinstance(value, str) and ":" in value}
+    return {
+        prefix: await load_iconify_set(prefix, ICON_SET_CACHE_DIR, session) for prefix in sorted(prefixes - {"mdi"})
+    }
+
+
 async def render_element(name: str, config: Any, session: aiohttp.ClientSession) -> None:
     """Render a single element config to a PNG file."""
 
@@ -100,6 +114,7 @@ async def render_element(name: str, config: Any, session: aiohttp.ClientSession)
         background="white",
         session=session,
         data_provider=MockDataProvider(),
+        icon_sets=await load_icon_sets(elements, session),
     )
     image = ImageOps.expand(image, border=1, fill="black")
     image.save(OUTPUT_DIR / f"{name}.png")

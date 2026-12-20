@@ -35,6 +35,14 @@ _MAX_PREFIX_LENGTH = 64
 _PREFIX_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 
 
+# Icon sets this process has loaded, by (cache directory, prefix), and loads in
+# progress. Callers that name the same directory and prefix share one IconSet,
+# and so one copy of the font in memory. Nothing here affects rendering: a set
+# is only ever handed to a caller that asks for it.
+_loaded: dict[tuple[str, str], IconSet] = {}
+_pending: dict[tuple[str, str], asyncio.Future[IconSet]] = {}
+
+
 class IconSetLoadError(Exception):
     """An icon set could not be downloaded or converted."""
 
@@ -145,9 +153,11 @@ async def load_iconify_set(
     1,900 icons took 2 seconds on first load (download plus build) and under a
     millisecond from the cache, on a 2020s laptop.
 
-    Call this once per icon set, for example at start-up, and pass the returned
-    object to every ``generate_image`` call. Calling it per render reloads the
-    font each time.
+    Within one process, calls naming the same ``cache_dir`` and ``prefix``
+    return the same object, so several callers (for example two Home Assistant
+    integrations) share one copy of the font, and a set requested by several
+    callers at once is built only once. Pass the returned object to every
+    ``generate_image`` call.
 
     Args:
         prefix: The Iconify collection prefix, e.g. ``"cbi"`` or ``"tabler"``.
@@ -157,7 +167,9 @@ async def load_iconify_set(
         allow_source: Optional URL policy, as for ``generate_image``; consulted
             with kind ``"url"`` before a download.
         refresh: Download and rebuild even when a cache entry exists. On
-            failure the existing entry is left in place.
+            failure the existing entry is left in place. On success, later
+            calls return the new set; objects handed out earlier keep drawing
+            what they drew before.
 
     Returns:
         The icon set, holding the font in memory. It keeps working unchanged
@@ -172,7 +184,41 @@ async def load_iconify_set(
     if not isinstance(prefix, str) or len(prefix) > _MAX_PREFIX_LENGTH or _PREFIX_RE.fullmatch(prefix) is None:
         raise ValueError(f"Invalid Iconify prefix: {prefix!r}")
     directory = Path(cache_dir)
+    key = (os.path.abspath(directory), prefix)
 
+    if not refresh:
+        loaded = _loaded.get(key)
+        if loaded is not None:
+            return loaded
+        pending = _pending.get(key)
+        if pending is not None and pending.get_loop() is asyncio.get_running_loop():
+            # Another caller is already loading this set: wait for its result.
+            return await asyncio.shield(pending)
+
+    task = asyncio.ensure_future(_load(directory, prefix, session, url, allow_source, refresh))
+    if not refresh:
+        _pending[key] = task
+
+    def _finished(done: asyncio.Future[IconSet]) -> None:
+        if _pending.get(key) is done:
+            del _pending[key]
+        if not done.cancelled() and done.exception() is None:
+            _loaded[key] = done.result()
+
+    task.add_done_callback(_finished)
+    # Shielded: a caller that gives up does not abort the load for the others.
+    return await asyncio.shield(task)
+
+
+async def _load(
+    directory: Path,
+    prefix: str,
+    session: aiohttp.ClientSession | None,
+    url: str | None,
+    allow_source: SourceGuard | None,
+    refresh: bool,
+) -> IconSet:
+    """Read an icon set from the disk cache, or download and build it."""
     if not refresh:
         cached = await asyncio.to_thread(_read_cache, directory, prefix)
         if cached is not None:

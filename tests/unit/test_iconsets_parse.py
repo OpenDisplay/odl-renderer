@@ -108,3 +108,22 @@ def test_relative_move_with_implicit_lines_keeps_them_relative():
 def test_non_finite_dimensions_are_skipped(width):
     icon = {"body": f'<path d="{SQUARE}"/>', "width": width}
     assert parse_iconify(_set({"bad": icon})).skipped == {"bad": "invalid dimensions"}
+
+
+def test_malformed_aliases_are_skipped():
+    data = _set(
+        {"sq": {"body": f'<path d="{SQUARE}"/>'}}, aliases={"a": "sq", "b": {"parent": 5}, "sq": {"parent": "x"}}
+    )
+    parsed = parse_iconify(data)
+    assert parsed.skipped == {"a": "alias parent not found", "b": "alias parent not found"}
+    assert parsed.icons["sq"].d == SQUARE
+
+
+def test_other_fill_rule_values_are_skipped():
+    body = f'<path fill-rule="inherit" d="{SQUARE}"/>'
+    assert parse_iconify(_set({"x": {"body": body}})).skipped == {"x": "unsupported attribute 'fill-rule'"}
+
+
+def test_set_level_dimensions_that_are_not_numbers_fall_back_to_defaults():
+    parsed = parse_iconify(_set({"sq": {"body": f'<path d="{SQUARE}"/>'}}, width="24"))
+    assert parsed.icons["sq"].width == 16

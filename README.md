@@ -802,9 +802,60 @@ Row or column of icons. Icons from different sets can be mixed.
 
 ### Custom icon sets
 
-Besides MDI, any monochrome icon set published by [Iconify](https://icon-sets.iconify.design/) can be used. A set is registered under a prefix of your choice and addressed as `prefix:name`. The `mdi` prefix is built in and cannot be replaced.
+Icons from other icon sets are used exactly like MDI icons: write the set's prefix in front of the icon name. Every field of `icon` and `icon_sequence` works the same way, and a custom icon takes up the same space as an MDI icon of the same size.
 
-Building a set needs [fonttools](https://github.com/fonttools/fonttools), which is an optional extra:
+<!-- screenshot: icon_sets -->
+```yaml
+[
+    {"type": "icon", "value": "maki:lighthouse", "x": 62, "y": 50, "size": 56, "anchor": "mm"},
+    {"type": "icon", "value": "maki:bicycle", "x": 148, "y": 50, "size": 56, "color": "red", "anchor": "mm"},
+    {"type": "icon", "value": "mdi:home", "x": 234, "y": 50, "size": 56, "anchor": "mm"},
+    {
+        "type": "icon_sequence",
+        "icons": ["maki:cafe", "maki:restaurant", "mdi:weather-sunny", "maki:ferry"],
+        "x": 94,
+        "y": 108,
+        "size": 24,
+        "spacing": 12,
+        "anchor": "mm",
+    },
+]
+```
+
+![custom icon sets example](https://raw.githubusercontent.com/OpenDisplay/odl-renderer/main/docs/screenshots/icon_sets.png)
+
+Here `maki:` is the [Maki](https://icon-sets.iconify.design/maki/) set and `mdi:` the built-in one. Which prefixes are available is decided by the application that renders the image, so check its documentation for the sets it offers.
+
+**If an icon does not appear**
+
+| What happens | Why |
+|---|---|
+| Error `Unknown icon set 'xyz'` | The application has not loaded a set under that prefix. |
+| Error `Icon 'abc' not found in icon set 'xyz'` | The set has no icon of that name, or the icon could not be converted (see below). |
+| An icon is missing from an `icon_sequence` | Same causes. A sequence skips the icon and logs a warning; the other icons close the gap. |
+
+**Which icon sets work**
+
+Any set published by [Iconify](https://icon-sets.iconify.design/) can be loaded, but only single-colour icons drawn as filled shapes can be converted. Sets drawn as outlines mostly cannot, and multi-colour icons are not supported.
+
+| Icon set | Iconify prefix | Usable icons |
+|---|---|---|
+| Material Symbols | `material-symbols` | all |
+| Font Awesome 6 Solid | `fa6-solid` | all |
+| Simple Icons | `simple-icons` | all |
+| Maki | `maki` | all |
+| Custom Brand Icons | `cbi` | 97% |
+| Phosphor | `ph` | 83% |
+| Bootstrap Icons | `bi` | 46% |
+| Tabler | `tabler` | 18% |
+| Heroicons | `heroicons` | 14% |
+| Lucide | `lucide` | none |
+
+Measured in December 2026. No icon sets other than MDI are shipped with this package. They are downloaded on the machine that renders, and remain subject to their own licences and trademarks.
+
+#### Adding icon sets to an application
+
+This part is for developers who call `generate_image` themselves. Loading a set needs the `icons` extra:
 
 ```bash
 pip install "odl-renderer[icons]"
@@ -813,44 +864,24 @@ pip install "odl-renderer[icons]"
 ```python
 from odl_renderer import generate_image, load_iconify_set
 
-# Once, e.g. at start-up. "my-set" is the set's Iconify prefix.
-my_icons = await load_iconify_set("my-set", cache_dir="/config/odl_icons", session=session)
+maki = await load_iconify_set("maki", cache_dir="/path/to/cache")
 
-# On every render: pass the same object.
 image = await generate_image(
     width=296,
     height=128,
-    elements=[{"type": "icon", "value": "my:some-icon", "x": 10, "y": 10, "size": 48}],
-    icon_sets={"my": my_icons},
+    elements=[{"type": "icon", "value": "maki:lighthouse", "x": 10, "y": 10, "size": 48}],
+    icon_sets={"maki": maki},
 )
 ```
 
-- **First call:** downloads the set from Iconify's [icon-sets repository](https://github.com/iconify/icon-sets) on GitHub, converts it to a font and stores two files (`my-set.ttf`, `my-set.json`) in `cache_dir`. For a set of about 1,900 icons this took around 2 seconds on a laptop; expect several times that on a single-board computer. The conversion runs in a worker thread.
-- **Later calls:** read the two cached files only. No network access, and fonttools is not needed.
-- **Load once, reuse the object.** Loaded fonts are cached on the `IconSet`, one per size. Calling `load_iconify_set` for every render creates a new object each time and reloads the font.
-- `refresh=True` downloads and rebuilds. If that fails, the existing cache entry stays in place.
-- Failures raise `IconSetLoadError` (set not found, no network, invalid data). `allow_source`, if given, is asked about the download URL as for images.
-- A custom icon occupies exactly the box an MDI icon of the same size does, and supports the same fields.
+- The key in `icon_sets` is the prefix users write. It does not have to match the Iconify prefix: `{"phu": cbi}` makes `phu:eggs` work.
+- The first load of a set downloads it and takes a few seconds (about 2 seconds for 1,900 icons on a laptop, longer on a single-board computer). After that it is read from `cache_dir`, also offline.
+- Asking for the same set and `cache_dir` again returns the same object, so it is cheap to call wherever it is needed, and applications that use the same directory share the download.
+- In Home Assistant, use `hass.config.cache_path("odl_renderer", "icon_sets")` as `cache_dir`. Integrations that all use this path share one cache, and Home Assistant keeps that directory out of backups.
+- `refresh=True` downloads the set again, for example to pick up new icons.
+- A set that cannot be loaded raises `IconSetLoadError`. `allow_source`, if you use one, is asked about the download URL.
 
-**What is not supported.** Only icons made of plain single-colour paths can be converted. Multi-colour icons, icons using other SVG shapes, and paths with `fill-rule="evenodd"` are left out; `my-set.json` lists each one under `skipped` with the reason. A left-out icon behaves like an unknown name.
-
-In practice this means icon sets drawn as filled shapes work, and sets drawn as outlines with a stroke mostly do not. Measured in December 2026: Font Awesome 6 Solid (`fa6-solid`), Simple Icons (`simple-icons`) and Material Symbols (`material-symbols`) convert completely and Phosphor (`ph`) to 83%, while Bootstrap Icons (`bi`) reach 46%, Tabler (`tabler`) 18%, Heroicons (`heroicons`) 14% and Lucide (`lucide`) none.
-
-A runnable example is in [`examples/custom_icon_sets.py`](examples/custom_icon_sets.py).
-
-**Errors.** An `icon` with an unknown prefix or name raises `ValueError`. An `icon_sequence` logs a warning and skips that icon, which then takes no slot.
-
-**Icon data from elsewhere.** The loader is a convenience. The steps are available separately for icon data obtained some other way:
-
-```python
-from odl_renderer import IconSet, build_icon_font, parse_iconify
-
-parsed = parse_iconify(iconify_json)               # dict in Iconify's JSON format
-font_bytes, index = build_icon_font(parsed.icons)  # slow: run off the event loop, keep the result
-my_icons = IconSet(font_bytes, index)              # also accepts a font file path
-```
-
-No icon sets other than MDI are shipped with this package. Icon sets, brand logos included, are obtained by the user and remain subject to their own licences and trademarks.
+A runnable example is in [`examples/custom_icon_sets.py`](examples/custom_icon_sets.py). For icon data that does not come from Iconify's repository, `parse_iconify`, `build_icon_font` and `IconSet` do the same steps one at a time; see their docstrings.
 
 ---
 

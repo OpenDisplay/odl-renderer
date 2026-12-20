@@ -19,6 +19,21 @@ SHAPES = {
 }
 
 
+def _restart():
+    """Forget what this process has loaded, as a restart would; the disk cache stays."""
+    from odl_renderer import iconify
+
+    iconify._loaded.clear()
+    iconify._pending.clear()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_process():
+    _restart()
+    yield
+    _restart()
+
+
 @pytest.fixture
 async def server():
     hits = {"count": 0}
@@ -43,7 +58,11 @@ async def server():
         icons = {"aaa": {"body": '<path fill="currentColor" d="M11 11h2v2h-2z"/>'}, **SHAPES["icons"]}
         return web.json_response({**SHAPES, "icons": icons})
 
+    async def broken(request):
+        return web.Response(status=500)
+
     app = web.Application()
+    app.router.add_get("/broken.json", broken)
     app.router.add_get("/nested.json", deeply_nested)
     app.router.add_get("/grown.json", grown)
     app.router.add_get("/shapes.json", shapes)
@@ -81,6 +100,7 @@ async def test_cache_files_are_written(server, tmp_path):
 
 async def test_second_load_uses_cache_without_network(server, tmp_path):
     await load_iconify_set("shapes", tmp_path, url=_url(server))
+    _restart()
     icons = await load_iconify_set("shapes", tmp_path, url="http://127.0.0.1:9/unreachable.json")
     assert icons.char("square") is not None
     assert server.hits["count"] == 1
@@ -88,6 +108,7 @@ async def test_second_load_uses_cache_without_network(server, tmp_path):
 
 async def test_cache_hit_does_not_need_fonttools(server, tmp_path, monkeypatch):
     await load_iconify_set("shapes", tmp_path, url=_url(server))
+    _restart()
     import sys
 
     for module in [m for m in sys.modules if m == "fontTools" or m.startswith("fontTools.")]:
@@ -116,6 +137,7 @@ async def test_refresh_downloads_again(server, tmp_path):
 async def test_corrupt_cache_index_is_rebuilt(server, tmp_path):
     await load_iconify_set("shapes", tmp_path, url=_url(server))
     (tmp_path / "shapes.json").write_text("{not json")
+    _restart()
     assert (await load_iconify_set("shapes", tmp_path, url=_url(server))).char("square") is not None
     assert server.hits["count"] == 2
 
@@ -156,6 +178,7 @@ async def test_failed_refresh_keeps_existing_cache(server, tmp_path):
     await load_iconify_set("shapes", tmp_path, url=_url(server))
     with pytest.raises(IconSetLoadError):
         await load_iconify_set("shapes", tmp_path, url=_url(server, "missing"), refresh=True)
+    _restart()
     assert (await load_iconify_set("shapes", tmp_path, url="http://127.0.0.1:9/x.json")).char("square") is not None
 
 
@@ -196,6 +219,7 @@ async def test_damaged_cached_font_is_rebuilt(server, tmp_path, damage):
     font = tmp_path / "shapes.ttf"
     content = font.read_bytes()
     font.write_bytes({"truncate": content[: len(content) // 2], "empty": b"", "garbage": b"x" * len(content)}[damage])
+    _restart()
     icons = await load_iconify_set("shapes", tmp_path, url=_url(server))
     assert server.hits["count"] == 2
     assert await _ink_box(icons) == pytest.approx((10, 10, 50, 50), abs=1)
@@ -216,6 +240,93 @@ async def test_font_from_another_build_is_not_paired_with_the_index(server, tmp_
     index_file = (tmp_path / "shapes.json").read_bytes()
     await load_iconify_set("shapes", tmp_path, url=_url(server, "grown"), refresh=True)
     (tmp_path / "shapes.json").write_bytes(index_file)  # as after a crash between the two writes
+    _restart()
     icons = await load_iconify_set("shapes", tmp_path, url=_url(server))
     assert server.hits["count"] == 2  # shapes twice; "grown" is a different route
     assert await _ink_box(icons, "box") == pytest.approx((10, 10, 50, 50), abs=1)
+
+
+async def test_same_directory_and_prefix_share_one_icon_set(server, tmp_path):
+    first = await load_iconify_set("shapes", tmp_path, url=_url(server))
+    second = await load_iconify_set("shapes", str(tmp_path), url=_url(server))
+    assert second is first
+    assert server.hits["count"] == 1
+
+
+async def test_different_directories_do_not_share(server, tmp_path):
+    first = await load_iconify_set("shapes", tmp_path / "a", url=_url(server))
+    second = await load_iconify_set("shapes", tmp_path / "b", url=_url(server))
+    assert second is not first
+
+
+async def test_concurrent_first_loads_build_once(server, tmp_path):
+    import asyncio
+
+    loads = [load_iconify_set("shapes", tmp_path, url=_url(server)) for _ in range(5)]
+    results = await asyncio.gather(*loads)
+    assert server.hits["count"] == 1
+    assert all(result is results[0] for result in results)
+
+
+async def test_concurrent_failure_reaches_every_caller_and_is_not_remembered(server, tmp_path):
+    import asyncio
+
+    loads = [load_iconify_set("shapes", tmp_path, url=_url(server, "missing")) for _ in range(3)]
+    results = await asyncio.gather(*loads, return_exceptions=True)
+    assert all(isinstance(result, IconSetLoadError) for result in results)
+    assert (await load_iconify_set("shapes", tmp_path, url=_url(server))).char("square") is not None
+
+
+async def test_refresh_replaces_the_shared_icon_set(server, tmp_path):
+    old = await load_iconify_set("shapes", tmp_path, url=_url(server))
+    new = await load_iconify_set("shapes", tmp_path, url=_url(server, "grown"), refresh=True)
+    assert new is not old
+    assert await load_iconify_set("shapes", tmp_path, url=_url(server)) is new
+
+
+async def test_server_error_raises_load_error(server, tmp_path):
+    with pytest.raises(IconSetLoadError, match="HTTP 500"):
+        await load_iconify_set("shapes", tmp_path, url=_url(server, "broken"))
+
+
+async def test_a_given_session_is_used_and_left_open(server, tmp_path):
+    import aiohttp
+
+    async with aiohttp.ClientSession() as session:
+        icons = await load_iconify_set("shapes", tmp_path, session, url=_url(server))
+        assert not session.closed
+    assert icons.char("square") is not None
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda meta: meta.update(version=99),
+        lambda meta: meta.update(icons=["square"]),
+        lambda meta: meta.pop("font_sha256"),
+    ],
+)
+async def test_unusable_cache_index_is_rebuilt(server, tmp_path, change):
+    await load_iconify_set("shapes", tmp_path, url=_url(server))
+    meta = json.loads((tmp_path / "shapes.json").read_text())
+    change(meta)
+    (tmp_path / "shapes.json").write_text(json.dumps(meta))
+    _restart()
+    assert (await load_iconify_set("shapes", tmp_path, url=_url(server))).char("square") is not None
+    assert server.hits["count"] == 2
+
+
+async def test_missing_cached_font_is_rebuilt(server, tmp_path):
+    await load_iconify_set("shapes", tmp_path, url=_url(server))
+    (tmp_path / "shapes.ttf").unlink()
+    _restart()
+    assert (await load_iconify_set("shapes", tmp_path, url=_url(server))).char("square") is not None
+    assert server.hits["count"] == 2
+
+
+async def test_unwritable_cache_dir_raises_load_error_and_leaves_no_files(server, tmp_path):
+    blocker = tmp_path / "not-a-directory"
+    blocker.write_text("x")
+    with pytest.raises(IconSetLoadError, match="Failed to load icon set"):
+        await load_iconify_set("shapes", blocker / "cache", url=_url(server))
+    assert [p.name for p in tmp_path.iterdir()] == ["not-a-directory"]

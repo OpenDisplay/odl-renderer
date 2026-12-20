@@ -31,6 +31,13 @@ MAX_ICONS = 0xFFFFD - FIRST_CODEPOINT + 1
 # Largest deviation, in font units, when cubic curves become quadratic ones.
 _MAX_CURVE_ERROR = 0.5
 
+# Straight pieces per curve when an even-odd outline is flattened for analysis.
+_CURVE_STEPS = 8
+# Side, in pixels, of the grid on which an even-odd conversion is verified,
+# and the number of differing pixels that ties on pixel centres may account for.
+_EVEN_ODD_CHECK_SIZE = 96
+_EVEN_ODD_TOLERANCE = 4
+
 _FONTTOOLS_HINT = "build_icon_font requires fonttools. Install it with: pip install odl-renderer[icons]"
 
 # Iconify's defaults when a collection or icon omits a dimension.
@@ -39,6 +46,9 @@ _DEFAULT_DIMENSIONS: dict[str, float] = {"left": 0, "top": 0, "width": 16, "heig
 # One tag: closing slash, name, attributes, self-closing slash.
 _TAG_RE = re.compile(r'\s*<(/?)([A-Za-z][\w:.-]*)((?:\s+[\w:.-]+="[^"]*")*)\s*(/?)>\s*')
 _SUPPORTED_ELEMENTS = ("path", "g")
+_CURRENT_COLOR = "currentColor"
+_HEX_COLOR_RE = re.compile(r"#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})")
+_RGB_COLOR_RE = re.compile(r"rgb\(\s*[\d.]+%?\s*(?:,\s*|\s+)[\d.]+%?\s*(?:,\s*|\s+)[\d.]+%?\s*\)")
 _ATTRIBUTE_RE = re.compile(r'([\w:.-]+)="([^"]*)"')
 _FIRST_TAG_RE = re.compile(r"<([A-Za-z][\w:.-]*)")
 _NUMBER = r"[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?"
@@ -49,13 +59,23 @@ _MAX_COORDINATE = 32767
 
 @dataclass(frozen=True)
 class IconPath:
-    """Outline of one icon: a viewBox and SVG path data."""
+    """Outline of one icon: a viewBox and SVG path data.
+
+    Attributes:
+        left: Left edge of the viewBox.
+        top: Top edge of the viewBox.
+        width: Width of the viewBox.
+        height: Height of the viewBox.
+        d: Path data filled with the nonzero rule; may be empty.
+        even_odd: Further paths, each filled on its own with the even-odd rule.
+    """
 
     left: float
     top: float
     width: float
     height: float
     d: str
+    even_odd: tuple[str, ...] = ()
 
 
 @dataclass
@@ -123,15 +143,17 @@ class IconSet:
         return font
 
 
-def _path_data(body: str) -> tuple[str | None, str]:
+def _path_data(body: str) -> tuple[tuple[str, tuple[str, ...]] | None, str]:
     """Extract path data from an icon body.
 
     The body may nest ``<path>`` elements in ``<g>`` groups. A group passes its
     ``fill`` and ``fill-rule`` on to its children, which may override them.
 
     Returns:
-        ``(d, "")`` when the body consists solely of supported elements,
-        otherwise ``(None, reason)``.
+        ``((d, even_odd), "")`` when the body consists solely of supported
+        elements, otherwise ``(None, reason)``. ``d`` joins the paths filled
+        with the nonzero rule; ``even_odd`` lists the others one by one,
+        because the even-odd rule applies to each path on its own.
     """
     tokens: list[tuple[str, str, str, str]] = []
     position = 0
@@ -150,6 +172,9 @@ def _path_data(body: str) -> tuple[str | None, str]:
         return None, "unparseable body"
 
     parts: list[str] = []
+    even_odd: list[str] = []
+    paints: set[str] = set()
+    invisible_paths = False
     # Open elements, innermost last: (tag, inherited fill, inherited fill-rule).
     # A loop with an explicit stack, so that nesting depth cannot exhaust recursion.
     open_elements: list[tuple[str, str, str]] = []
@@ -164,15 +189,17 @@ def _path_data(body: str) -> tuple[str | None, str]:
         if tag_name not in _SUPPORTED_ELEMENTS:
             return None, f"unsupported element <{tag_name}>"
 
-        _, fill, fill_rule = open_elements[-1] if open_elements else ("", "currentColor", "nonzero")
+        _, fill, fill_rule = open_elements[-1] if open_elements else ("", _CURRENT_COLOR, "nonzero")
         d = ""
         for name, value in _ATTRIBUTE_RE.findall(raw_attributes):
             if name == "d" and tag_name == "path":
                 d = value.strip()
             elif name == "fill":
-                if value not in ("currentColor", "none"):
+                paint = _paint(value)
+                if paint is None:
                     return None, f"unsupported fill '{value}'"
-                fill = value
+                if paint != "inherit":
+                    fill = paint
             elif name == "fill-rule":
                 if value not in ("nonzero", "evenodd"):
                     return None, "unsupported attribute 'fill-rule'"
@@ -182,20 +209,57 @@ def _path_data(body: str) -> tuple[str | None, str]:
 
         if tag_name == "path":
             if fill == "none":
-                return None, "unsupported fill 'none'"
-            if fill_rule == "evenodd":
-                return None, "fill-rule evenodd"
-            if not d:
-                return None, "missing path data"
-            parts.append(_absolute_start(d))
+                # Neither filled nor stroked: the path draws nothing.
+                invisible_paths = True
+            else:
+                if not d:
+                    return None, "missing path data"
+                paints.add(fill)
+                (even_odd if fill_rule == "evenodd" else parts).append(_absolute_start(d))
         if not self_closing:
             open_elements.append((tag_name, fill, fill_rule))
 
     if open_elements:
         return None, "unparseable body"
-    if not parts:
-        return None, "missing path data"
-    return " ".join(parts), ""
+    if not parts and not even_odd:
+        return None, "unsupported fill 'none'" if invisible_paths else "missing path data"
+    if len(paints) > 1:
+        # One colour, whichever it is, can be drawn as a single shape in the
+        # element's colour. Several colours cannot.
+        return None, "multiple colours"
+    return (" ".join(parts), tuple(even_odd)), ""
+
+
+def _paint(value: str) -> str | None:
+    """Normalise a ``fill`` value, or return None if it is not a solid colour.
+
+    Returns ``"none"`` for invisible paint, ``"inherit"`` for the inherited
+    one, and otherwise a canonical spelling, so that ``#F00`` and ``#ff0000``
+    compare equal.
+    """
+    text = value.strip()
+    if text == "currentColor":
+        return _CURRENT_COLOR
+    lowered = text.lower()
+    if lowered in ("none", "transparent"):
+        return "none"
+    if lowered == "inherit":
+        return "inherit"
+    hex_match = _HEX_COLOR_RE.fullmatch(lowered)
+    if hex_match is not None:
+        digits = hex_match.group(1)
+        if len(digits) in (3, 4):
+            digits = "".join(digit * 2 for digit in digits)
+        if len(digits) == 8:
+            if digits[6:] != "ff":
+                return None  # translucent
+            digits = digits[:6]
+        return f"#{digits}"
+    if _RGB_COLOR_RE.fullmatch(lowered) is not None:
+        return re.sub(r"\s+", "", lowered)
+    if lowered.isalpha():
+        return lowered  # a colour name
+    return None
 
 
 def _absolute_start(d: str) -> str:
@@ -233,9 +297,13 @@ def _dimensions(source: Mapping[str, Any], defaults: Mapping[str, float]) -> dic
 def parse_iconify(data: Mapping[str, Any]) -> ParsedIconSet:
     """Parse an Iconify JSON icon collection into path data.
 
-    Pure data transformation without I/O. Only icons made solely of
-    monochrome ``<path>`` elements are accepted; every other icon is listed
-    in ``skipped`` with the reason.
+    Pure data transformation without I/O. Only icons made solely of filled
+    ``<path>`` elements in a single colour, optionally nested in ``<g>``
+    groups, are accepted; every other icon is listed in ``skipped`` with the
+    reason. Paths using the even-odd fill rule are returned separately in
+    ``IconPath.even_odd``; ``build_icon_font`` converts them. The colour itself
+    is not kept: an icon given in one fixed colour, as many brand logos are,
+    is drawn in the element's colour like any other.
 
     Args:
         data: The decoded Iconify JSON (``{"prefix": ..., "icons": {...}}``).
@@ -261,11 +329,11 @@ def parse_iconify(data: Mapping[str, Any]) -> ParsedIconSet:
         if dimensions is None:
             parsed.skipped[name] = "invalid dimensions"
             continue
-        d, reason = _path_data(icon["body"])
-        if d is None:
+        paths, reason = _path_data(icon["body"])
+        if paths is None:
             parsed.skipped[name] = reason
             continue
-        parsed.icons[name] = IconPath(d=d, **dimensions)
+        parsed.icons[name] = IconPath(d=paths[0], even_odd=paths[1], **dimensions)
 
     aliases = data.get("aliases")
     if isinstance(aliases, Mapping):
@@ -300,6 +368,158 @@ def _resolve_aliases(aliases: Mapping[Any, Any], parsed: ParsedIconSet) -> None:
             parsed.icons[name] = icon
 
 
+_Point = tuple[float, float]
+# One closed outline: the pen operations that draw it, and the same outline
+# flattened to a polygon for geometry.
+_Contour = tuple[list[tuple[str, Any]], list[_Point]]
+
+
+def _contours(d: str, transform: Any) -> list[_Contour]:
+    """Convert path data to quadratic contours in font units, with a polygon for each."""
+    from fontTools.pens.basePen import decomposeQuadraticSegment
+    from fontTools.pens.cu2quPen import Cu2QuPen
+    from fontTools.pens.recordingPen import RecordingPen
+    from fontTools.pens.transformPen import TransformPen
+    from fontTools.svgLib.path import parse_path
+
+    recording = RecordingPen()
+    parse_path(d, TransformPen(Cu2QuPen(recording, _MAX_CURVE_ERROR), transform))
+
+    contours: list[_Contour] = []
+    operations: list[tuple[str, Any]] = []
+    polygon: list[_Point] = []
+    for operation, arguments in recording.value:
+        operations.append((operation, arguments))
+        if operation in ("moveTo", "lineTo"):
+            polygon.append(arguments[0])
+        elif operation == "qCurveTo":
+            start = polygon[-1]
+            for control, end in decomposeQuadraticSegment(arguments):
+                for step in range(1, _CURVE_STEPS + 1):
+                    t = step / _CURVE_STEPS
+                    a, b, c = (1 - t) ** 2, 2 * t * (1 - t), t * t
+                    polygon.append(
+                        (a * start[0] + b * control[0] + c * end[0], a * start[1] + b * control[1] + c * end[1])
+                    )
+                start = end
+        elif operation in ("closePath", "endPath"):
+            if len(polygon) >= 3 and _signed_area(polygon) != 0:
+                contours.append((operations, polygon))
+            operations, polygon = [], []
+    return contours
+
+
+def _draw_with_even_odd(icon: IconPath, transform: Any, pen: Any) -> None:
+    """Draw an icon that has even-odd paths so that it fills correctly under the nonzero rule.
+
+    Font outlines only know the nonzero rule. For outlines that nest without
+    crossing, both rules give the same picture once every outline runs
+    opposite to the one enclosing it: outermost one way, holes the other way,
+    islands inside holes the first way again. The even-odd paths are
+    reoriented accordingly, in whichever of the two possible senses also
+    combines correctly with the icon's nonzero paths. The result is checked
+    against the intended picture on a coarse grid.
+
+    Raises:
+        ValueError: If neither sense reproduces the picture, for example
+            because outlines of an even-odd path cross each other.
+    """
+    from fontTools.pens.reverseContourPen import ReverseContourPen
+
+    nonzero = _contours(icon.d, transform) if icon.d else []
+    parts = [_contours(d, transform) for d in icon.even_odd]
+
+    nonzero_polygons = [polygon for _, polygon in nonzero]
+    expected = _coverage(nonzero_polygons, even_odd=False)
+    ink = 0
+    for part in parts:
+        part_rows = _coverage([polygon for _, polygon in part], even_odd=True)
+        expected = [row | part_row for row, part_row in zip(expected, part_rows, strict=True)]
+    ink = sum(row.bit_count() for row in expected)
+
+    # For each even-odd contour: is it clockwise, and how many contours of its own path enclose it?
+    described = [
+        (
+            operations,
+            polygon,
+            _signed_area(polygon) < 0,
+            sum(1 for other in part if other[1] is not polygon and _contains(other[1], polygon[0])),
+        )
+        for part in parts
+        for operations, polygon in part
+    ]
+
+    for outer_clockwise in (True, False):
+        reverse = [clockwise != ((depth % 2 == 0) == outer_clockwise) for _, _, clockwise, depth in described]
+        oriented = [
+            polygon[::-1] if flip else polygon for (_, polygon, _, _), flip in zip(described, reverse, strict=True)
+        ]
+        actual = _coverage(nonzero_polygons + oriented, even_odd=False)
+        differing = sum((a ^ b).bit_count() for a, b in zip(actual, expected, strict=True))
+        if differing <= max(_EVEN_ODD_TOLERANCE, ink * 0.01):
+            break
+    else:
+        raise ValueError("even-odd path with crossing outlines cannot be converted")
+
+    for operations, _ in nonzero:
+        for operation, arguments in operations:
+            getattr(pen, operation)(*arguments)
+    for (operations, _, _, _), flip in zip(described, reverse, strict=True):
+        target = ReverseContourPen(pen) if flip else pen
+        for operation, arguments in operations:
+            getattr(target, operation)(*arguments)
+
+
+def _coverage(polygons: list[list[_Point]], *, even_odd: bool) -> list[int]:
+    """Rasterise polygons in font units onto a coarse grid, one bit mask per row.
+
+    A pixel is covered when its centre is inside, by the even-odd rule or by
+    the nonzero rule over all polygons together.
+    """
+    size = _EVEN_ODD_CHECK_SIZE
+    scale = size / UNITS_PER_EM
+    crossings: list[list[tuple[float, int]]] = [[] for _ in range(size)]
+    for polygon in polygons:
+        points = [(x * scale, (ASCENT - y) * scale) for x, y in polygon]
+        for (x1, y1), (x2, y2) in zip(points, points[1:] + points[:1], strict=True):
+            if y1 == y2:
+                continue
+            direction = 1 if y2 > y1 else -1
+            low, high = (y1, y2) if y1 < y2 else (y2, y1)
+            for row in range(max(0, math.ceil(low - 0.5)), min(size, math.ceil(high - 0.5))):
+                crossings[row].append((x1 + (row + 0.5 - y1) * (x2 - x1) / (y2 - y1), direction))
+
+    rows: list[int] = []
+    for row_crossings in crossings:
+        row_crossings.sort()
+        mask = 0
+        winding = 0
+        for (x, direction), (next_x, _) in zip(row_crossings, row_crossings[1:], strict=False):
+            winding += direction
+            if (winding & 1) if even_odd else winding:
+                first = max(0, math.ceil(x - 0.5))
+                last = min(size, math.ceil(next_x - 0.5))
+                if last > first:
+                    mask |= ((1 << (last - first)) - 1) << first
+        rows.append(mask)
+    return rows
+
+
+def _signed_area(polygon: list[_Point]) -> float:
+    """Shoelace area: positive for counter-clockwise with y pointing up."""
+    return sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(polygon, polygon[1:] + polygon[:1], strict=True)) / 2
+
+
+def _contains(polygon: list[_Point], point: _Point) -> bool:
+    """Whether ``point`` lies inside ``polygon`` (ray casting)."""
+    x, y = point
+    inside = False
+    for (x1, y1), (x2, y2) in zip(polygon, polygon[1:] + polygon[:1], strict=True):
+        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
+            inside = not inside
+    return inside
+
+
 def _require_fonttools() -> None:
     """Raise a helpful ImportError when fonttools is not installed."""
     try:
@@ -313,7 +533,9 @@ def build_icon_font(icons: Mapping[str, IconPath]) -> tuple[bytes, dict[str, str
 
     Each viewBox is scaled uniformly to fit the em square and centred in it,
     using the metrics of the bundled MDI font. Icons whose path data cannot be
-    drawn, or whose viewBox has no positive size, are left out with a warning.
+    drawn, whose viewBox has no positive size, or whose even-odd paths cannot
+    be expressed with the nonzero rule that fonts use, are left out with a
+    warning.
 
     The build is CPU-bound and slow compared with rendering; run it once, off
     the event loop, and keep the result. For scale: a set of about 1,900 icons
@@ -364,7 +586,10 @@ def build_icon_font(icons: Mapping[str, IconPath]) -> tuple[bytes, dict[str, str
                 raise ValueError("viewBox is not finite")
             glyph_pen = TTGlyphPen(None)
             transform = Transform(scale, 0, 0, -scale, offset_x, offset_y)
-            parse_path(icon.d, TransformPen(Cu2QuPen(glyph_pen, _MAX_CURVE_ERROR), transform))
+            if icon.even_odd:
+                _draw_with_even_odd(icon, transform, glyph_pen)
+            else:
+                parse_path(icon.d, TransformPen(Cu2QuPen(glyph_pen, _MAX_CURVE_ERROR), transform))
             glyph = glyph_pen.glyph()
             if glyph.numberOfContours <= 0:
                 raise ValueError("path data draws nothing")

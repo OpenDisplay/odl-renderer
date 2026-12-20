@@ -13,7 +13,7 @@ SHAPES = {
     "height": 24,
     "icons": {
         "square": {"body": '<path fill="currentColor" d="M2 2h20v20H2z"/>'},
-        "ring": {"body": '<path fill="currentColor" fill-rule="evenodd" d="M2 2h20v20H2zM6 6h12v12H6z"/>'},
+        "ring": {"body": '<circle cx="12" cy="12" r="8" fill="none" stroke="currentColor"/>'},
     },
     "aliases": {"box": {"parent": "square"}},
 }
@@ -92,9 +92,9 @@ async def test_downloads_builds_and_renders(server, tmp_path):
 async def test_cache_files_are_written(server, tmp_path):
     await load_iconify_set("shapes", tmp_path / "nested" / "dir", url=_url(server))
     meta = json.loads((tmp_path / "nested" / "dir" / "shapes.json").read_text())
-    assert meta["version"] == 1 and meta["prefix"] == "shapes" and meta["last_modified"] == 1700000000
+    assert meta["version"] == 2 and meta["prefix"] == "shapes" and meta["last_modified"] == 1700000000
     assert set(meta["icons"]) == {"square", "box"}
-    assert meta["skipped"] == {"ring": "fill-rule evenodd"}
+    assert meta["skipped"] == {"ring": "unsupported element <circle>"}
     assert [p.name for p in (tmp_path / "nested" / "dir").iterdir() if p.suffix != ".json"] == ["shapes.ttf"]
 
 
@@ -302,6 +302,7 @@ async def test_a_given_session_is_used_and_left_open(server, tmp_path):
     "change",
     [
         lambda meta: meta.update(version=99),
+        lambda meta: meta.update(version=1),
         lambda meta: meta.update(icons=["square"]),
         lambda meta: meta.pop("font_sha256"),
     ],

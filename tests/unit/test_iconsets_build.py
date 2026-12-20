@@ -5,7 +5,7 @@ import sys
 import pytest
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.ttLib import TTFont
-from PIL import ImageFont
+from PIL import Image, ImageDraw, ImageFont
 
 from odl_renderer.iconsets import IconPath, build_icon_font
 
@@ -108,3 +108,78 @@ def test_multi_path_icon_with_relative_move_lands_where_svg_puts_it():
     data, index = build_icon_font(icons)
     x_min, _, x_max, _ = _bounds(TTFont(io.BytesIO(data)), index["two"])
     assert (x_min, x_max) == pytest.approx((2 / 24 * 512, 14 / 24 * 512), abs=1.5)
+
+
+def _mask(icon: IconPath, size: int = 48):
+    """Render one icon and return a function telling whether a viewBox point is inked."""
+    data, index = build_icon_font({"x": icon})
+    font = ImageFont.truetype(io.BytesIO(data), size)
+    image = Image.new("1", (size, size), 0)
+    ImageDraw.Draw(image).text((0, 0), chr(int(index["x"], 16)), font=font, fill=1, anchor="la")
+    scale = size / max(icon.width, icon.height)
+    return lambda x, y: bool(image.getpixel((int(x * scale), int(y * scale))))
+
+
+# A 20x20 square with a 12x12 square inside it, as one path.
+RING_SAME_DIRECTION = "M2 2h20v20H2zM6 6h12v12H6z"
+RING_OPPOSITE_DIRECTION = "M2 2h20v20H2zM6 6v12h12V6z"
+CENTRE_DOT = "M10 10h4v4h-4z"
+
+
+@pytest.mark.parametrize("ring", [RING_SAME_DIRECTION, RING_OPPOSITE_DIRECTION])
+def test_even_odd_ring_has_a_hole(ring):
+    inked = _mask(IconPath(0, 0, 24, 24, "", (ring,)))
+    assert inked(4, 12) and inked(20, 12) and inked(12, 4)
+    assert not inked(12, 12)
+    assert not inked(1, 1)
+
+
+def test_nonzero_ring_in_one_direction_stays_solid():
+    """The same outline without the even-odd rule is filled, which is what makes the rule matter."""
+    assert _mask(IconPath(0, 0, 24, 24, RING_SAME_DIRECTION))(12, 12)
+
+
+def test_even_odd_nesting_alternates():
+    inked = _mask(IconPath(0, 0, 24, 24, "", (f"{RING_SAME_DIRECTION}{CENTRE_DOT}",)))
+    assert inked(4, 12) and not inked(8, 12) and inked(12, 12)
+
+
+def test_separate_even_odd_paths_are_united_not_xored():
+    left, right = "M2 2h14v14H2z", "M8 8h14v14H8z"
+    inked = _mask(IconPath(0, 0, 24, 24, "", (left, right)))
+    assert inked(4, 4) and inked(20, 20) and inked(12, 12)
+
+
+def test_even_odd_and_nonzero_parts_combine():
+    inked = _mask(IconPath(0, 0, 24, 24, CENTRE_DOT, (RING_SAME_DIRECTION,)))
+    assert inked(4, 12) and not inked(8, 12) and inked(12, 12)
+
+
+def test_even_odd_curves_keep_their_hole():
+    donut = "M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20zM12 7a5 5 0 1 0 0 10a5 5 0 1 0 0-10z"
+    inked = _mask(IconPath(0, 0, 24, 24, "", (donut,)), size=96)
+    assert inked(4, 12) and inked(12, 20) and not inked(12, 12) and not inked(1, 1)
+
+
+def test_overlapping_outlines_in_one_even_odd_path_leave_the_overlap_empty():
+    overlapping = "M2 2h14v14H2zM8 8h14v14H8z"  # two squares in one path
+    inked = _mask(IconPath(0, 0, 24, 24, "", (overlapping,)))
+    assert inked(4, 4) and inked(20, 20) and not inked(12, 12)
+
+
+def test_unconvertible_even_odd_shape_is_left_out_with_warning(caplog):
+    # A five-pointed star drawn in one stroke: its centre is empty under the
+    # even-odd rule, and no choice of direction makes a single outline do that.
+    star = "M12 2L18 21L2 9H22L6 21Z"
+    icons = {"ok": SQUARE, "star": IconPath(0, 0, 24, 24, "", (star,))}
+    with caplog.at_level(logging.WARNING):
+        _, index = build_icon_font(icons)
+    assert list(index) == ["ok"]
+    assert "'star'" in caplog.text and "even-odd" in caplog.text
+
+
+def test_even_odd_path_overlapping_a_nonzero_path_is_united_with_it():
+    """Whichever way the nonzero path runs, the overlap must stay filled."""
+    for nonzero in ("M8 8h14v14H8z", "M8 8v14h14V8z"):
+        inked = _mask(IconPath(0, 0, 24, 24, nonzero, (RING_SAME_DIRECTION,)))
+        assert inked(4, 12) and inked(12, 12) and inked(20, 20)

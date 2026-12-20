@@ -27,7 +27,10 @@ ICONIFY_URL_TEMPLATE = "https://raw.githubusercontent.com/iconify/icon-sets/mast
 MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024
 DOWNLOAD_TIMEOUT_SECONDS = 60
 
-_CACHE_VERSION = 1
+# Raise this whenever parsing or building changes what an icon set converts
+# to, so that caches written by an older version are rebuilt instead of
+# silently keeping the older result.
+_CACHE_VERSION = 2
 _FONT_SUFFIX = ".ttf"
 _MAX_PREFIX_LENGTH = 64
 # Iconify's rule for collection prefixes. The prefix ends up in a URL and in

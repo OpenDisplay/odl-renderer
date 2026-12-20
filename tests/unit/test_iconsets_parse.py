@@ -39,7 +39,6 @@ def test_nonzero_fill_rule_and_clip_rule_accepted():
 @pytest.mark.parametrize(
     ("body", "reason"),
     [
-        (f'<path fill="currentColor" fill-rule="evenodd" d="{SQUARE}"/>', "fill-rule evenodd"),
         ('<circle cx="12" cy="12" r="5"/>', "unsupported element <circle>"),
         (f'<defs><path d="{SQUARE}"/></defs>', "unsupported element <defs>"),
         (f'<path d="{SQUARE}" transform="rotate(45)"/>', "unsupported attribute 'transform'"),
@@ -157,11 +156,6 @@ def test_groups_are_flattened(body, d):
         (f'<g fill="none"><path d="{A}"/></g>', "unsupported fill 'none'"),
         (f'<g fill="currentColor"><g fill="none"><path d="{A}"/></g></g>', "unsupported fill 'none'"),
         (f'<g fill="url(#a)"><path d="{A}"/></g>', "unsupported fill 'url(#a)'"),
-        (f'<g fill-rule="evenodd"><path d="{A}"/></g>', "fill-rule evenodd"),
-        (
-            f'<g fill="currentColor" fill-rule="evenodd"><path d="{A}"/><path fill-rule="nonzero" d="{B}"/></g>',
-            "fill-rule evenodd",
-        ),
         (
             f'<g fill="none" stroke="currentColor" stroke-width="2"><path d="{A}"/></g>',
             "unsupported attribute 'stroke'",
@@ -241,3 +235,23 @@ def test_plain_and_current_colour_paths_still_mix():
 def test_a_path_without_fill_inside_a_fill_none_group_is_still_skipped():
     body = f'<g fill="none"><path d="{A}"/></g>'
     assert parse_iconify(_set({"x": {"body": body}})).skipped == {"x": "unsupported fill 'none'"}
+
+
+def test_even_odd_paths_are_kept_apart_from_nonzero_ones():
+    body = (
+        f'<path fill-rule="evenodd" d="{A}"/>'
+        f'<g fill-rule="evenodd"><path d="m5 5h1v1z"/><path fill-rule="nonzero" d="{B}"/></g>'
+        f'<path clip-rule="evenodd" d="{SQUARE}"/>'
+    )
+    icon = parse_iconify(_set({"x": {"body": body}}, width=24, height=24)).icons["x"]
+    assert icon.d == f"{B} {SQUARE}"
+    assert icon.even_odd == (A, "M5 5h1v1z")
+
+
+def test_icon_with_only_even_odd_paths_is_accepted():
+    icon = parse_iconify(_set({"x": {"body": f'<path fill-rule="evenodd" d="{A}"/>'}})).icons["x"]
+    assert (icon.d, icon.even_odd) == ("", (A,))
+
+
+def test_nonzero_icons_have_no_even_odd_paths():
+    assert parse_iconify(_set({"x": {"body": f'<path d="{A}"/>'}})).icons["x"].even_odd == ()

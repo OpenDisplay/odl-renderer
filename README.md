@@ -842,7 +842,9 @@ The top row is the same castle from four sets: the built-in `mdi:`, then [Maki](
 
 **Which icon sets work**
 
-Any set published by [Iconify](https://icon-sets.iconify.design/) can be loaded, but only single-colour icons drawn as filled shapes can be converted. Sets drawn as outlines mostly cannot, and multi-colour icons are not supported.
+Any set published by [Iconify](https://icon-sets.iconify.design/) can be loaded, but only icons drawn as filled shapes in a single colour can be converted. Sets drawn as outlines mostly cannot, and icons with several colours are not supported.
+
+A logo that comes in one fixed colour, such as a brand colour, counts as single-colour. It is drawn in the element's `color` like any other icon, not in its original colour.
 
 | Icon set | Iconify prefix | Usable icons |
 |---|---|---|
@@ -851,12 +853,15 @@ Any set published by [Iconify](https://icon-sets.iconify.design/) can be loaded,
 | Simple Icons | `simple-icons` | all |
 | Maki | `maki` | all |
 | Memory | `memory` | all |
-| Custom Brand Icons | `cbi` | 97% |
+| Custom Brand Icons | `cbi` | nearly all |
+| Bootstrap Icons | `bi` | nearly all |
 | Pixelarticons | `pixelarticons` | nearly all |
 | Phosphor | `ph` | 83% |
-| Bootstrap Icons | `bi` | 81% |
+| Heroicons | `heroicons` | 75% |
+| theSVG (logos) | `thesvg-color` | 74% |
+| selfh.st (logos of self-hosted apps) | `selfhst` | 65% |
+| SVG Logos | `logos` | 35% |
 | Tabler | `tabler` | 19% |
-| Heroicons | `heroicons` | 18% |
 | Lucide | `lucide` | none |
 
 Measured in December 2026. No icon sets other than MDI are shipped with this package. They are downloaded on the machine that renders, and remain subject to their own licences and trademarks.

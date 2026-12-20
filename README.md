@@ -741,15 +741,15 @@ Straight line between two points with optional dashing.
 
 ## Icons
 
-Icons use the bundled [Material Design Icons](https://pictogrammers.com/library/mdi/) font (7,000+ icons). Pass the icon name with or without the `mdi:` prefix.
+Icons use the bundled [Material Design Icons](https://pictogrammers.com/library/mdi/) font (7,000+ icons). Pass the icon name with or without the `mdi:` prefix. Other icon sets can be added and are addressed by their own prefix, see [custom icon sets](#custom-icon-sets).
 
 ### `icon`
 
-Single MDI icon.
+Single icon.
 
 | Field    | Required | Default   | Notes                                    |
 |----------|----------|-----------|------------------------------------------|
-| `value`  | yes      | —         | Icon name, e.g. `"home"` or `"mdi:home"` |
+| `value`  | yes      | —         | Icon name, e.g. `"home"`, `"mdi:home"` or `"my:some-icon"` |
 | `x`      | yes      | —         | X position                               |
 | `y`      | yes      | —         | Y position                               |
 | `size`   | yes      | —         | Icon size in pixels                      |
@@ -773,11 +773,11 @@ Single MDI icon.
 
 ### `icon_sequence`
 
-Row or column of MDI icons.
+Row or column of icons. Icons from different sets can be mixed.
 
 | Field       | Required | Default    | Notes                                    |
 |-------------|----------|------------|------------------------------------------|
-| `icons`     | yes      | —          | List of icon names                       |
+| `icons`     | yes      | —          | List of icon names, with or without prefix |
 | `x`         | yes      | —          | Starting X                               |
 | `y`         | yes      | —          | Starting Y                               |
 | `size`      | yes      | —          | Icon size in pixels                      |
@@ -797,6 +797,56 @@ Row or column of MDI icons.
 ```
 
 ![icon_sequence example](https://raw.githubusercontent.com/OpenDisplay/odl-renderer/main/docs/screenshots/icon_sequence.png)
+
+---
+
+### Custom icon sets
+
+Besides MDI, any monochrome icon set published by [Iconify](https://icon-sets.iconify.design/) can be used. A set is registered under a prefix of your choice and addressed as `prefix:name`. The `mdi` prefix is built in and cannot be replaced.
+
+Building a set needs [fonttools](https://github.com/fonttools/fonttools), which is an optional extra:
+
+```bash
+pip install "odl-renderer[icons]"
+```
+
+```python
+from odl_renderer import generate_image, load_iconify_set
+
+# Once, e.g. at start-up. "my-set" is the set's Iconify prefix.
+my_icons = await load_iconify_set("my-set", cache_dir="/config/odl_icons", session=session)
+
+# On every render: pass the same object.
+image = await generate_image(
+    width=296,
+    height=128,
+    elements=[{"type": "icon", "value": "my:some-icon", "x": 10, "y": 10, "size": 48}],
+    icon_sets={"my": my_icons},
+)
+```
+
+- **First call:** downloads the set from Iconify's [icon-sets repository](https://github.com/iconify/icon-sets) on GitHub, converts it to a font and stores two files (`my-set.ttf`, `my-set.json`) in `cache_dir`. For a set of about 1,900 icons this took around 2 seconds on a laptop; expect several times that on a single-board computer. The conversion runs in a worker thread.
+- **Later calls:** read the two cached files only. No network access, and fonttools is not needed.
+- **Load once, reuse the object.** Loaded fonts are cached on the `IconSet`, one per size. Calling `load_iconify_set` for every render creates a new object each time and reloads the font.
+- `refresh=True` downloads and rebuilds. If that fails, the existing cache entry stays in place.
+- Failures raise `IconSetLoadError` (set not found, no network, invalid data). `allow_source`, if given, is asked about the download URL as for images.
+- A custom icon occupies exactly the box an MDI icon of the same size does, and supports the same fields.
+
+**What is not supported.** Only icons made of plain single-colour paths can be converted. Multi-colour icons, icons using other SVG shapes, and paths with `fill-rule="evenodd"` are left out; `my-set.json` lists each one under `skipped` with the reason. A left-out icon behaves like an unknown name.
+
+**Errors.** An `icon` with an unknown prefix or name raises `ValueError`. An `icon_sequence` logs a warning and skips that icon, which then takes no slot.
+
+**Icon data from elsewhere.** The loader is a convenience. The steps are available separately for icon data obtained some other way:
+
+```python
+from odl_renderer import IconSet, build_icon_font, parse_iconify
+
+parsed = parse_iconify(iconify_json)               # dict in Iconify's JSON format
+font_bytes, index = build_icon_font(parsed.icons)  # slow: run off the event loop, keep the result
+my_icons = IconSet(font_bytes, index)              # also accepts a font file path
+```
+
+No icon sets other than MDI are shipped with this package. Icon sets, brand logos included, are obtained by the user and remain subject to their own licences and trademarks.
 
 ---
 

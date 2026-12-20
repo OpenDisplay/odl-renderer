@@ -67,7 +67,7 @@ async def test_cache_files_are_written(server, tmp_path):
     assert meta["version"] == 1 and meta["prefix"] == "shapes" and meta["last_modified"] == 1700000000
     assert set(meta["icons"]) == {"square", "box"}
     assert meta["skipped"] == {"ring": "fill-rule evenodd"}
-    assert [p.name for p in (tmp_path / "nested" / "dir").iterdir() if p.suffix != ".json"] == ["shapes.otf"]
+    assert [p.name for p in (tmp_path / "nested" / "dir").iterdir() if p.suffix != ".json"] == ["shapes.ttf"]
 
 
 async def test_second_load_uses_cache_without_network(server, tmp_path):

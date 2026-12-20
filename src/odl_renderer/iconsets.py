@@ -27,6 +27,9 @@ DESCENT = -64
 FIRST_CODEPOINT = 0xF0000
 MAX_ICONS = 0xFFFFD - FIRST_CODEPOINT + 1
 
+# Largest deviation, in font units, when cubic curves become quadratic ones.
+_MAX_CURVE_ERROR = 0.5
+
 _FONTTOOLS_HINT = "build_icon_font requires fonttools. Install it with: pip install odl-renderer[icons]"
 
 # Iconify's defaults when a collection or icon omits a dimension.
@@ -258,7 +261,7 @@ def build_icon_font(icons: Mapping[str, IconPath]) -> tuple[bytes, dict[str, str
 
     The build is CPU-bound and slow compared with rendering; run it once, off
     the event loop, and keep the result. For scale: a set of about 1,900 icons
-    took 3.4 seconds on a 2020s laptop and produced a 1.4 MB font; expect
+    took 1.9 seconds on a 2020s laptop and produced a 1.5 MB font; expect
     several times that on a single-board computer.
 
     Args:
@@ -275,10 +278,9 @@ def build_icon_font(icons: Mapping[str, IconPath]) -> tuple[bytes, dict[str, str
     _require_fonttools()
     from fontTools.fontBuilder import FontBuilder
     from fontTools.misc.transform import Transform
-    from fontTools.pens.boundsPen import BoundsPen
-    from fontTools.pens.recordingPen import RecordingPen
-    from fontTools.pens.t2CharStringPen import T2CharStringPen
+    from fontTools.pens.cu2quPen import Cu2QuPen
     from fontTools.pens.transformPen import TransformPen
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
     from fontTools.svgLib.path import parse_path
 
     if not icons:
@@ -286,9 +288,9 @@ def build_icon_font(icons: Mapping[str, IconPath]) -> tuple[bytes, dict[str, str
     if len(icons) > MAX_ICONS:
         raise ValueError(f"Too many icons for one font: {len(icons)} (maximum {MAX_ICONS})")
 
-    notdef = T2CharStringPen(UNITS_PER_EM, None)
-    char_strings: dict[str, Any] = {".notdef": notdef.getCharString()}
-    metrics: dict[str, tuple[int, int]] = {".notdef": (UNITS_PER_EM, 0)}
+    # TrueType outlines without hinting, like the bundled MDI font: FreeType then
+    # rasterises both identically, which CFF outlines do not achieve at every size.
+    glyphs: dict[str, Any] = {".notdef": TTGlyphPen(None).glyph()}
     cmap: dict[int, str] = {}
     index: dict[str, str] = {}
 
@@ -301,37 +303,34 @@ def build_icon_font(icons: Mapping[str, IconPath]) -> tuple[bytes, dict[str, str
         scale = UNITS_PER_EM / max(icon.width, icon.height)
         offset_x = (UNITS_PER_EM - icon.width * scale) / 2 - icon.left * scale
         offset_y = ASCENT - (UNITS_PER_EM - icon.height * scale) / 2 + icon.top * scale
-        recording = RecordingPen()
+        glyph_pen = TTGlyphPen(None)
         try:
-            parse_path(icon.d, TransformPen(recording, Transform(scale, 0, 0, -scale, offset_x, offset_y)))
-            bounds_pen = BoundsPen(None)
-            recording.replay(bounds_pen)
-            bounds = bounds_pen.bounds
-            glyph_pen = T2CharStringPen(UNITS_PER_EM, None)
-            recording.replay(glyph_pen)
-            char_string = glyph_pen.getCharString()
+            transform = Transform(scale, 0, 0, -scale, offset_x, offset_y)
+            parse_path(icon.d, TransformPen(Cu2QuPen(glyph_pen, _MAX_CURVE_ERROR), transform))
+            glyph = glyph_pen.glyph()
         except Exception as err:  # noqa: BLE001 - any failure concerns this one icon only
             _LOGGER.warning("Skipping icon '%s': %s", name, f"invalid path data ({err})")
             continue
-        if bounds is None:
+        if glyph.numberOfContours <= 0:
             _LOGGER.warning("Skipping icon '%s': %s", name, "path data draws nothing")
             continue
 
         codepoint = FIRST_CODEPOINT + len(index)
         glyph_name = f"icon{len(index):05d}"
-        char_strings[glyph_name] = char_string
-        metrics[glyph_name] = (UNITS_PER_EM, round(bounds[0]))
+        glyphs[glyph_name] = glyph
         cmap[codepoint] = glyph_name
         index[name] = f"{codepoint:X}"
 
     if not index:
         raise ValueError("None of the icons could be converted")
 
-    builder = FontBuilder(UNITS_PER_EM, isTTF=False)
-    builder.setupGlyphOrder(list(char_strings))
+    builder = FontBuilder(UNITS_PER_EM, isTTF=True)
+    builder.setupGlyphOrder(list(glyphs))
     builder.setupCharacterMap(cmap)
-    builder.setupCFF("ODLIcons-Regular", {"FullName": "ODL Icons"}, char_strings, {})
-    builder.setupHorizontalMetrics(metrics)
+    builder.setupGlyf(glyphs)
+    glyf_table = builder.font["glyf"]
+    # The left side bearing must equal the outline's xMin, or the glyph shifts.
+    builder.setupHorizontalMetrics({name: (UNITS_PER_EM, glyf_table[name].xMin) for name in glyphs})
     builder.setupHorizontalHeader(ascent=ASCENT, descent=DESCENT)
     builder.setupNameTable({"familyName": "ODL Icons", "styleName": "Regular"})
     builder.setupOS2(sTypoAscender=ASCENT, sTypoDescender=DESCENT, usWinAscent=ASCENT, usWinDescent=-DESCENT)

@@ -27,7 +27,7 @@ MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024
 DOWNLOAD_TIMEOUT_SECONDS = 60
 
 _CACHE_VERSION = 1
-_FONT_SUFFIX = ".otf"
+_FONT_SUFFIX = ".ttf"
 _MAX_PREFIX_LENGTH = 64
 # Iconify's rule for collection prefixes. The prefix ends up in a URL and in
 # file names, so nothing else is let through.
@@ -130,7 +130,7 @@ async def load_iconify_set(
     ``icon-sets`` repository, builds a font from it in a worker thread and
     stores the font and its index in ``cache_dir``. Later calls read those two
     files only: no network access and no fonttools. For scale, a set of about
-    1,900 icons took 5 seconds on first load (download plus build) and under a
+    1,900 icons took 2 seconds on first load (download plus build) and under a
     millisecond from the cache, on a 2020s laptop.
 
     Call this once per icon set, for example at start-up, and pass the returned

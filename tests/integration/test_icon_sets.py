@@ -103,7 +103,7 @@ async def test_invalid_font_bytes_raise_value_error():
 
 async def test_icon_set_from_path(tmp_path):
     data, index = build_icon_font({"square": SQUARE})
-    path = tmp_path / "shapes.otf"
+    path = tmp_path / "shapes.ttf"
     path.write_bytes(data)
     image = await _render([_icon("shp:square")], icon_sets={"shp": IconSet(path, index)})
     assert image.convert("L").getextrema()[0] == 0
@@ -112,3 +112,52 @@ async def test_icon_set_from_path(tmp_path):
 def test_font_is_cached_per_size(shapes):
     assert shapes.get_font(32) is shapes.get_font(32)
     assert shapes.get_font(32) is not shapes.get_font(33)
+
+
+MDI_HOME = IconPath(0, 0, 24, 24, "M10 20v-6h4v6h5v-8h3L12 3L2 12h3v8z")
+
+
+@pytest.mark.parametrize("size", [12, 16, 24, 32, 48, 96, 200])
+async def test_built_font_matches_bundled_mdi_glyph(size):
+    """A font built from an MDI path reproduces the bundled MDI glyph pixel for pixel."""
+    data, index = build_icon_font({"home": MDI_HOME})
+    rebuilt = IconSet(data, index)
+    canvas = size + 20
+
+    async def render(value, **kwargs):
+        element = {"type": "icon", "value": value, "x": 10, "y": 10, "size": size}
+        image = await generate_image(width=canvas, height=canvas, elements=[element], **kwargs)
+        return image.convert("L")
+
+    ours = await render("re:home", icon_sets={"re": rebuilt})
+    bundled = await render("mdi:home")
+    assert bundled.getextrema()[0] == 0
+    assert ours.tobytes() == bundled.tobytes()
+
+
+MDI_ACCOUNT = IconPath(
+    0,
+    0,
+    24,
+    24,
+    "M12 4a4 4 0 0 1 4 4a4 4 0 0 1-4 4a4 4 0 0 1-4-4a4 4 0 0 1 4-4m0 10c4.42 0 8 1.79 8 4v2H4v-2c0-2.21 3.58-4 8-4",
+)
+
+
+@pytest.mark.parametrize("size", [16, 24, 48, 96])
+async def test_curved_icon_stays_close_to_bundled_mdi_glyph(size):
+    """Curves are converted separately from the bundled font, so allow 1% of the ink to differ."""
+    data, index = build_icon_font({"account": MDI_ACCOUNT})
+    canvas = size + 20
+
+    async def render(value, **kwargs):
+        element = {"type": "icon", "value": value, "x": 10, "y": 10, "size": size}
+        image = await generate_image(width=canvas, height=canvas, elements=[element], **kwargs)
+        return image.convert("L")
+
+    ours = await render("re:account", icon_sets={"re": IconSet(data, index)})
+    bundled = await render("mdi:account")
+    differing = sum(1 for a, b in zip(ours.getdata(), bundled.getdata()) if a != b)
+    inked = sum(1 for p in bundled.getdata() if p == 0)
+    assert inked > 0
+    assert differing <= inked * 0.01

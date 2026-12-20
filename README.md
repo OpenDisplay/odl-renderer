@@ -807,20 +807,30 @@ Icons from other icon sets are used exactly like MDI icons: write the set's pref
 <!-- screenshot: icon_sets -->
 ```yaml
 [
-    {"type": "icon", "value": "mdi:castle", "x": 37, "y": 50, "size": 56, "anchor": "mm"},
-    {"type": "icon", "value": "maki:castle", "x": 111, "y": 50, "size": 56, "anchor": "mm"},
-    {"type": "icon", "value": "pixelarticons:castle", "x": 185, "y": 50, "size": 56, "anchor": "mm"},
-    {"type": "icon", "value": "memory:castle", "x": 259, "y": 50, "size": 56, "anchor": "mm"},
-    {"type": "text", "value": "mdi", "x": 37, "y": 106, "font": "ppb", "size": 10, "anchor": "mm"},
-    {"type": "text", "value": "maki", "x": 111, "y": 106, "font": "ppb", "size": 10, "anchor": "mm"},
-    {"type": "text", "value": "pixelarticons", "x": 185, "y": 106, "font": "ppb", "size": 10, "anchor": "mm"},
-    {"type": "text", "value": "memory", "x": 259, "y": 106, "font": "ppb", "size": 10, "anchor": "mm"},
+    {"type": "icon", "value": "mdi:castle", "x": 37, "y": 26, "size": 40, "anchor": "mm"},
+    {"type": "icon", "value": "maki:castle", "x": 111, "y": 26, "size": 40, "anchor": "mm"},
+    {"type": "icon", "value": "pixelarticons:castle", "x": 185, "y": 26, "size": 40, "anchor": "mm"},
+    {"type": "icon", "value": "memory:castle", "x": 259, "y": 26, "size": 40, "anchor": "mm"},
+    {"type": "text", "value": "mdi", "x": 37, "y": 56, "font": "ppb", "size": 10, "anchor": "mm"},
+    {"type": "text", "value": "maki", "x": 111, "y": 56, "font": "ppb", "size": 10, "anchor": "mm"},
+    {"type": "text", "value": "pixelarticons", "x": 185, "y": 56, "font": "ppb", "size": 10, "anchor": "mm"},
+    {"type": "text", "value": "memory", "x": 259, "y": 56, "font": "ppb", "size": 10, "anchor": "mm"},
+    {
+        "type": "icon_sequence",
+        "icons": ["cbi:rooms-garage", "cbi:rooms-kitchen", "cbi:rooms-staircase", "cbi:bulb-filament-candle", "cbi:3dprinter-printing"],
+        "x": 80,
+        "y": 98,
+        "size": 32,
+        "spacing": 12,
+        "anchor": "lm",
+    },
+    {"type": "text", "value": "cbi", "x": 37, "y": 98, "font": "ppb", "size": 10, "anchor": "mm"},
 ]
 ```
 
 ![custom icon sets example](https://raw.githubusercontent.com/OpenDisplay/odl-renderer/main/docs/screenshots/icon_sets.png)
 
-The same castle from four sets: the built-in `mdi:`, then [Maki](https://icon-sets.iconify.design/maki/), [Pixelarticons](https://icon-sets.iconify.design/pixelarticons/) and [Memory](https://icon-sets.iconify.design/memory/). Icons from different sets can be mixed freely, also inside one `icon_sequence`. Which prefixes are available is decided by the application that renders the image, so check its documentation for the sets it offers.
+The top row is the same castle from four sets: the built-in `mdi:`, then [Maki](https://icon-sets.iconify.design/maki/), [Pixelarticons](https://icon-sets.iconify.design/pixelarticons/) and [Memory](https://icon-sets.iconify.design/memory/). The bottom row is from [Custom Brand Icons](https://icon-sets.iconify.design/cbi/) (`cbi`), which adds smart-home devices and brands that MDI does not have. Icons from different sets can be mixed freely, also inside one `icon_sequence`. Which prefixes are available is decided by the application that renders the image, so check its documentation for the sets it offers.
 
 **If an icon does not appear**
 

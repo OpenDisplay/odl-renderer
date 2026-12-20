@@ -36,7 +36,9 @@ _FONTTOOLS_HINT = "build_icon_font requires fonttools. Install it with: pip inst
 # Iconify's defaults when a collection or icon omits a dimension.
 _DEFAULT_DIMENSIONS: dict[str, float] = {"left": 0, "top": 0, "width": 16, "height": 16}
 
-_ELEMENT_RE = re.compile(r'\s*<([A-Za-z][\w:.-]*)((?:\s+[\w:.-]+="[^"]*")*)\s*(?:/>|>\s*</\1\s*>)\s*')
+# One tag: closing slash, name, attributes, self-closing slash.
+_TAG_RE = re.compile(r'\s*<(/?)([A-Za-z][\w:.-]*)((?:\s+[\w:.-]+="[^"]*")*)\s*(/?)>\s*')
+_SUPPORTED_ELEMENTS = ("path", "g")
 _ATTRIBUTE_RE = re.compile(r'([\w:.-]+)="([^"]*)"')
 _FIRST_TAG_RE = re.compile(r"<([A-Za-z][\w:.-]*)")
 _NUMBER = r"[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?"
@@ -124,47 +126,75 @@ class IconSet:
 def _path_data(body: str) -> tuple[str | None, str]:
     """Extract path data from an icon body.
 
+    The body may nest ``<path>`` elements in ``<g>`` groups. A group passes its
+    ``fill`` and ``fill-rule`` on to its children, which may override them.
+
     Returns:
-        ``(d, "")`` when the body consists solely of supported ``<path>``
-        elements, otherwise ``(None, reason)``.
+        ``(d, "")`` when the body consists solely of supported elements,
+        otherwise ``(None, reason)``.
     """
-    elements: list[tuple[str, str]] = []
+    tokens: list[tuple[str, str, str, str]] = []
     position = 0
     while position < len(body):
-        match = _ELEMENT_RE.match(body, position)
-        if match is None or match.end() == position:
-            elements = []
+        match = _TAG_RE.match(body, position)
+        if match is None:
+            tokens = []
             break
-        elements.append((match.group(1), match.group(2)))
+        tokens.append((match.group(1), match.group(2), match.group(3), match.group(4)))
         position = match.end()
 
-    if not elements:
+    if not tokens:
         tag = _FIRST_TAG_RE.search(body)
-        if tag is not None and tag.group(1) != "path":
+        if tag is not None and tag.group(1) not in _SUPPORTED_ELEMENTS:
             return None, f"unsupported element <{tag.group(1)}>"
         return None, "unparseable body"
 
     parts: list[str] = []
-    for tag_name, raw_attributes in elements:
-        if tag_name != "path":
+    # Open elements, innermost last: (tag, inherited fill, inherited fill-rule).
+    # A loop with an explicit stack, so that nesting depth cannot exhaust recursion.
+    open_elements: list[tuple[str, str, str]] = []
+    for closing, tag_name, raw_attributes, self_closing in tokens:
+        if closing:
+            if raw_attributes or self_closing or not open_elements or open_elements[-1][0] != tag_name:
+                return None, "unparseable body"
+            open_elements.pop()
+            continue
+        if open_elements and open_elements[-1][0] == "path":
+            return None, "unparseable body"
+        if tag_name not in _SUPPORTED_ELEMENTS:
             return None, f"unsupported element <{tag_name}>"
+
+        _, fill, fill_rule = open_elements[-1] if open_elements else ("", "currentColor", "nonzero")
         d = ""
         for name, value in _ATTRIBUTE_RE.findall(raw_attributes):
-            if name == "d":
+            if name == "d" and tag_name == "path":
                 d = value.strip()
             elif name == "fill":
-                if value != "currentColor":
+                if value not in ("currentColor", "none"):
                     return None, f"unsupported fill '{value}'"
+                fill = value
             elif name == "fill-rule":
-                if value == "evenodd":
-                    return None, "fill-rule evenodd"
-                if value != "nonzero":
+                if value not in ("nonzero", "evenodd"):
                     return None, "unsupported attribute 'fill-rule'"
+                fill_rule = value
             elif name != "clip-rule":
                 return None, f"unsupported attribute '{name}'"
-        if not d:
-            return None, "missing path data"
-        parts.append(_absolute_start(d))
+
+        if tag_name == "path":
+            if fill == "none":
+                return None, "unsupported fill 'none'"
+            if fill_rule == "evenodd":
+                return None, "fill-rule evenodd"
+            if not d:
+                return None, "missing path data"
+            parts.append(_absolute_start(d))
+        if not self_closing:
+            open_elements.append((tag_name, fill, fill_rule))
+
+    if open_elements:
+        return None, "unparseable body"
+    if not parts:
+        return None, "missing path data"
     return " ".join(parts), ""
 
 

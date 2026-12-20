@@ -852,11 +852,11 @@ Any set published by [Iconify](https://icon-sets.iconify.design/) can be loaded,
 | Maki | `maki` | all |
 | Memory | `memory` | all |
 | Custom Brand Icons | `cbi` | 97% |
-| Pixelarticons | `pixelarticons` | 83% |
+| Pixelarticons | `pixelarticons` | nearly all |
 | Phosphor | `ph` | 83% |
-| Bootstrap Icons | `bi` | 46% |
-| Tabler | `tabler` | 18% |
-| Heroicons | `heroicons` | 14% |
+| Bootstrap Icons | `bi` | 81% |
+| Tabler | `tabler` | 19% |
+| Heroicons | `heroicons` | 18% |
 | Lucide | `lucide` | none |
 
 Measured in December 2026. No icon sets other than MDI are shipped with this package. They are downloaded on the machine that renders, and remain subject to their own licences and trademarks.

@@ -43,7 +43,7 @@ def test_nonzero_fill_rule_and_clip_rule_accepted():
         ('<circle cx="12" cy="12" r="5"/>', "unsupported element <circle>"),
         (f'<defs><path d="{SQUARE}"/></defs>', "unsupported element <defs>"),
         (f'<path d="{SQUARE}" transform="rotate(45)"/>', "unsupported attribute 'transform'"),
-        (f'<path d="{SQUARE}" fill="#f00"/>', "unsupported fill '#f00'"),
+        (f'<path d="{SQUARE}" fill="url(#a)"/>', "unsupported fill 'url(#a)'"),
         ('<path fill="currentColor"/>', "missing path data"),
         ("", "unparseable body"),
         ("just text", "unparseable body"),
@@ -156,7 +156,7 @@ def test_groups_are_flattened(body, d):
     [
         (f'<g fill="none"><path d="{A}"/></g>', "unsupported fill 'none'"),
         (f'<g fill="currentColor"><g fill="none"><path d="{A}"/></g></g>', "unsupported fill 'none'"),
-        (f'<g fill="#f00"><path d="{A}"/></g>', "unsupported fill '#f00'"),
+        (f'<g fill="url(#a)"><path d="{A}"/></g>', "unsupported fill 'url(#a)'"),
         (f'<g fill-rule="evenodd"><path d="{A}"/></g>', "fill-rule evenodd"),
         (
             f'<g fill="currentColor" fill-rule="evenodd"><path d="{A}"/><path fill-rule="nonzero" d="{B}"/></g>',
@@ -187,3 +187,57 @@ def test_very_deep_nesting_is_handled_without_recursion():
     depth = 20_000
     body = "<g>" * depth + f'<path d="{A}"/>' + "</g>" * depth
     assert parse_iconify(_set({"deep": {"body": body}})).icons["deep"].d == A
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        f'<path fill="#f00" d="{A}"/>',
+        f'<path fill="#FF0000" d="{A}"/><path fill="#ff0000" d="{B}"/>',
+        f'<g fill="#1a73e8"><path d="{A}"/><path d="{B}"/></g>',
+        f'<path fill="rebeccapurple" d="{A}"/>',
+        f'<path fill="rgb(10, 20, 30)" d="{A}"/><path fill="rgb(10,20,30)" d="{B}"/>',
+        f'<path fill="#f00f" d="{A}"/>',
+        f'<g fill="#f00"><path fill="none" d="{B}"/><path d="{A}"/></g>',
+    ],
+)
+def test_icons_in_one_fixed_colour_are_accepted_as_monochrome(body):
+    parsed = parse_iconify(_set({"logo": {"body": body}}))
+    assert parsed.skipped == {}
+    assert parsed.icons["logo"].d.startswith(A) or parsed.icons["logo"].d == A
+
+
+def test_invisible_paths_are_dropped_from_a_fixed_colour_icon():
+    body = f'<g fill="#f00"><path fill="none" d="{B}"/><path fill="transparent" d="{B}"/><path d="{A}"/></g>'
+    assert parse_iconify(_set({"logo": {"body": body}})).icons["logo"].d == A
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        (f'<path fill="#f00" d="{A}"/><path fill="#00f" d="{B}"/>', "multiple colours"),
+        (f'<path fill="#f00" d="{A}"/><path fill="currentColor" d="{B}"/>', "multiple colours"),
+        (f'<path fill="#f00" d="{A}"/><path d="{B}"/>', "multiple colours"),
+        (f'<g fill="#f00"><path d="{A}"/><path fill="#fff" d="{B}"/></g>', "multiple colours"),
+        (f'<path fill="#ff000080" d="{A}"/>', "unsupported fill '#ff000080'"),
+        (f'<path fill="#f008" d="{A}"/>', "unsupported fill '#f008'"),
+        (f'<path fill="rgba(1,2,3,.5)" d="{A}"/>', "unsupported fill 'rgba(1,2,3,.5)'"),
+        (f'<path fill="#12" d="{A}"/>', "unsupported fill '#12'"),
+        (f'<path fill="" d="{A}"/>', "unsupported fill ''"),
+        (f'<path fill="#f00" d="{A}"/><path fill="none" stroke="#f00" d="{B}"/>', "unsupported attribute 'stroke'"),
+    ],
+)
+def test_fixed_colour_skip_reasons(body, reason):
+    parsed = parse_iconify(_set({"logo": {"body": body}}))
+    assert parsed.icons == {}
+    assert parsed.skipped == {"logo": reason}
+
+
+def test_plain_and_current_colour_paths_still_mix():
+    body = f'<path d="{A}"/><path fill="currentColor" d="{B}"/>'
+    assert parse_iconify(_set({"x": {"body": body}})).icons["x"].d == f"{A} {B}"
+
+
+def test_a_path_without_fill_inside_a_fill_none_group_is_still_skipped():
+    body = f'<g fill="none"><path d="{A}"/></g>'
+    assert parse_iconify(_set({"x": {"body": body}})).skipped == {"x": "unsupported fill 'none'"}

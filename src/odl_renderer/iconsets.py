@@ -39,6 +39,9 @@ _DEFAULT_DIMENSIONS: dict[str, float] = {"left": 0, "top": 0, "width": 16, "heig
 # One tag: closing slash, name, attributes, self-closing slash.
 _TAG_RE = re.compile(r'\s*<(/?)([A-Za-z][\w:.-]*)((?:\s+[\w:.-]+="[^"]*")*)\s*(/?)>\s*')
 _SUPPORTED_ELEMENTS = ("path", "g")
+_CURRENT_COLOR = "currentColor"
+_HEX_COLOR_RE = re.compile(r"#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})")
+_RGB_COLOR_RE = re.compile(r"rgb\(\s*[\d.]+%?\s*(?:,\s*|\s+)[\d.]+%?\s*(?:,\s*|\s+)[\d.]+%?\s*\)")
 _ATTRIBUTE_RE = re.compile(r'([\w:.-]+)="([^"]*)"')
 _FIRST_TAG_RE = re.compile(r"<([A-Za-z][\w:.-]*)")
 _NUMBER = r"[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?"
@@ -150,6 +153,8 @@ def _path_data(body: str) -> tuple[str | None, str]:
         return None, "unparseable body"
 
     parts: list[str] = []
+    paints: set[str] = set()
+    invisible_paths = False
     # Open elements, innermost last: (tag, inherited fill, inherited fill-rule).
     # A loop with an explicit stack, so that nesting depth cannot exhaust recursion.
     open_elements: list[tuple[str, str, str]] = []
@@ -164,15 +169,17 @@ def _path_data(body: str) -> tuple[str | None, str]:
         if tag_name not in _SUPPORTED_ELEMENTS:
             return None, f"unsupported element <{tag_name}>"
 
-        _, fill, fill_rule = open_elements[-1] if open_elements else ("", "currentColor", "nonzero")
+        _, fill, fill_rule = open_elements[-1] if open_elements else ("", _CURRENT_COLOR, "nonzero")
         d = ""
         for name, value in _ATTRIBUTE_RE.findall(raw_attributes):
             if name == "d" and tag_name == "path":
                 d = value.strip()
             elif name == "fill":
-                if value not in ("currentColor", "none"):
+                paint = _paint(value)
+                if paint is None:
                     return None, f"unsupported fill '{value}'"
-                fill = value
+                if paint != "inherit":
+                    fill = paint
             elif name == "fill-rule":
                 if value not in ("nonzero", "evenodd"):
                     return None, "unsupported attribute 'fill-rule'"
@@ -182,20 +189,59 @@ def _path_data(body: str) -> tuple[str | None, str]:
 
         if tag_name == "path":
             if fill == "none":
-                return None, "unsupported fill 'none'"
-            if fill_rule == "evenodd":
-                return None, "fill-rule evenodd"
-            if not d:
-                return None, "missing path data"
-            parts.append(_absolute_start(d))
+                # Neither filled nor stroked: the path draws nothing.
+                invisible_paths = True
+            else:
+                if fill_rule == "evenodd":
+                    return None, "fill-rule evenodd"
+                if not d:
+                    return None, "missing path data"
+                paints.add(fill)
+                parts.append(_absolute_start(d))
         if not self_closing:
             open_elements.append((tag_name, fill, fill_rule))
 
     if open_elements:
         return None, "unparseable body"
     if not parts:
-        return None, "missing path data"
+        return None, "unsupported fill 'none'" if invisible_paths else "missing path data"
+    if len(paints) > 1:
+        # One colour, whichever it is, can be drawn as a single shape in the
+        # element's colour. Several colours cannot.
+        return None, "multiple colours"
     return " ".join(parts), ""
+
+
+def _paint(value: str) -> str | None:
+    """Normalise a ``fill`` value, or return None if it is not a solid colour.
+
+    Returns ``"none"`` for invisible paint, ``"inherit"`` for the inherited
+    one, and otherwise a canonical spelling, so that ``#F00`` and ``#ff0000``
+    compare equal.
+    """
+    text = value.strip()
+    if text == "currentColor":
+        return _CURRENT_COLOR
+    lowered = text.lower()
+    if lowered in ("none", "transparent"):
+        return "none"
+    if lowered == "inherit":
+        return "inherit"
+    hex_match = _HEX_COLOR_RE.fullmatch(lowered)
+    if hex_match is not None:
+        digits = hex_match.group(1)
+        if len(digits) in (3, 4):
+            digits = "".join(digit * 2 for digit in digits)
+        if len(digits) == 8:
+            if digits[6:] != "ff":
+                return None  # translucent
+            digits = digits[:6]
+        return f"#{digits}"
+    if _RGB_COLOR_RE.fullmatch(lowered) is not None:
+        return re.sub(r"\s+", "", lowered)
+    if lowered.isalpha():
+        return lowered  # a colour name
+    return None
 
 
 def _absolute_start(d: str) -> str:
@@ -233,9 +279,11 @@ def _dimensions(source: Mapping[str, Any], defaults: Mapping[str, float]) -> dic
 def parse_iconify(data: Mapping[str, Any]) -> ParsedIconSet:
     """Parse an Iconify JSON icon collection into path data.
 
-    Pure data transformation without I/O. Only icons made solely of
-    monochrome ``<path>`` elements are accepted; every other icon is listed
-    in ``skipped`` with the reason.
+    Pure data transformation without I/O. Only icons made solely of filled
+    ``<path>`` elements in a single colour, optionally nested in ``<g>``
+    groups, are accepted; every other icon is listed in ``skipped`` with the
+    reason. The colour itself is not kept: an icon given in one fixed colour,
+    as many brand logos are, is drawn in the element's colour like any other.
 
     Args:
         data: The decoded Iconify JSON (``{"prefix": ..., "icons": {...}}``).

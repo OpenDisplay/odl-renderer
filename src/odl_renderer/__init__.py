@@ -17,6 +17,7 @@ from .colors import (
 from .coordinates import CoordinateParser
 from .core import generate_image, should_show_element
 from .fonts import FontManager
+from .iconify import IconSetLoadError, load_iconify_set
 from .iconsets import IconPath, IconSet, ParsedIconSet, build_icon_font, parse_iconify
 from .measure import TextMetrics, line_pitch, measure_text
 from .types import DrawingContext, ElementType, SourceGuard, SourceKind, SourceNotAllowedError, TextSegment
@@ -39,6 +40,8 @@ __all__ = [
     "FontManager",
     "IconPath",
     "IconSet",
+    "IconSetLoadError",
+    "load_iconify_set",
     "ParsedIconSet",
     "build_icon_font",
     "parse_iconify",

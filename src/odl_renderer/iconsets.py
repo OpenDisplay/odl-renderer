@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import logging
+import math
 import os
 import re
 from collections.abc import Mapping
@@ -38,6 +39,10 @@ _DEFAULT_DIMENSIONS: dict[str, float] = {"left": 0, "top": 0, "width": 16, "heig
 _ELEMENT_RE = re.compile(r'\s*<([A-Za-z][\w:.-]*)((?:\s+[\w:.-]+="[^"]*")*)\s*(?:/>|>\s*</\1\s*>)\s*')
 _ATTRIBUTE_RE = re.compile(r'([\w:.-]+)="([^"]*)"')
 _FIRST_TAG_RE = re.compile(r"<([A-Za-z][\w:.-]*)")
+_NUMBER = r"[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?"
+_LEADING_RELATIVE_MOVE_RE = re.compile(rf"\s*m\s*({_NUMBER})\s*,?\s*({_NUMBER})\s*,?\s*(.*)", re.DOTALL)
+# Largest coordinate a TrueType glyph can hold.
+_MAX_COORDINATE = 32767
 
 
 @dataclass(frozen=True)
@@ -159,8 +164,24 @@ def _path_data(body: str) -> tuple[str | None, str]:
                 return None, f"unsupported attribute '{name}'"
         if not d:
             return None, "missing path data"
-        parts.append(d)
+        parts.append(_absolute_start(d))
     return " ".join(parts), ""
+
+
+def _absolute_start(d: str) -> str:
+    """Rewrite a leading relative ``m`` as the absolute move it means.
+
+    A path's first ``m`` is relative to the origin. Once several paths are
+    joined into one, it would be relative to the end of the previous path
+    instead, which displaces the shape.
+    """
+    match = _LEADING_RELATIVE_MOVE_RE.fullmatch(d)
+    if match is None:
+        return d
+    x, y, rest = match.groups()
+    # Coordinate pairs that follow a relative move are relative lines.
+    implicit_line = "l" if rest[:1] in "+-.0123456789" and rest else ""
+    return f"M{x} {y}{implicit_line}{rest}"
 
 
 def _dimensions(source: Mapping[str, Any], defaults: Mapping[str, float]) -> dict[str, float] | None:
@@ -169,6 +190,11 @@ def _dimensions(source: Mapping[str, Any], defaults: Mapping[str, float]) -> dic
     for key, default in defaults.items():
         value = source.get(key, default)
         if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        try:
+            if not math.isfinite(value):
+                return None
+        except OverflowError:
             return None
         result[key] = value
     return result
@@ -296,23 +322,26 @@ def build_icon_font(icons: Mapping[str, IconPath]) -> tuple[bytes, dict[str, str
 
     for name in sorted(icons):
         icon = icons[name]
-        if not (icon.width > 0 and icon.height > 0):
-            _LOGGER.warning("Skipping icon '%s': %s", name, "viewBox has no positive size")
-            continue
-
-        scale = UNITS_PER_EM / max(icon.width, icon.height)
-        offset_x = (UNITS_PER_EM - icon.width * scale) / 2 - icon.left * scale
-        offset_y = ASCENT - (UNITS_PER_EM - icon.height * scale) / 2 + icon.top * scale
-        glyph_pen = TTGlyphPen(None)
+        # Everything that can go wrong for one icon stays inside this block,
+        # so that a single bad icon never fails the whole set.
         try:
+            if not (icon.width > 0 and icon.height > 0):
+                raise ValueError("viewBox has no positive size")
+            scale = UNITS_PER_EM / max(icon.width, icon.height)
+            offset_x = (UNITS_PER_EM - icon.width * scale) / 2 - icon.left * scale
+            offset_y = ASCENT - (UNITS_PER_EM - icon.height * scale) / 2 + icon.top * scale
+            if not all(math.isfinite(value) for value in (scale, offset_x, offset_y)):
+                raise ValueError("viewBox is not finite")
+            glyph_pen = TTGlyphPen(None)
             transform = Transform(scale, 0, 0, -scale, offset_x, offset_y)
             parse_path(icon.d, TransformPen(Cu2QuPen(glyph_pen, _MAX_CURVE_ERROR), transform))
             glyph = glyph_pen.glyph()
+            if glyph.numberOfContours <= 0:
+                raise ValueError("path data draws nothing")
+            if any(abs(x) > _MAX_COORDINATE or abs(y) > _MAX_COORDINATE for x, y in glyph.coordinates):
+                raise ValueError("path lies too far outside the viewBox")
         except Exception as err:  # noqa: BLE001 - any failure concerns this one icon only
-            _LOGGER.warning("Skipping icon '%s': %s", name, f"invalid path data ({err})")
-            continue
-        if glyph.numberOfContours <= 0:
-            _LOGGER.warning("Skipping icon '%s': %s", name, "path data draws nothing")
+            _LOGGER.warning("Skipping icon '%s': %s", name, err or type(err).__name__)
             continue
 
         codepoint = FIRST_CODEPOINT + len(index)

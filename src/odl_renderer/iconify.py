@@ -7,6 +7,7 @@ entry point that does, and it is meant to be awaited ahead of rendering.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -48,9 +49,17 @@ def _read_cache(cache_dir: Path, prefix: str) -> IconSet | None:
     if not isinstance(meta, dict) or meta.get("version") != _CACHE_VERSION:
         return None
     index = meta.get("icons")
-    if not isinstance(index, dict) or not font_path.is_file():
+    if not isinstance(index, dict):
         return None
-    return IconSet(font_path, index)
+    try:
+        font = font_path.read_bytes()
+    except OSError:
+        return None
+    # The index is only valid for the exact font it was built with. A damaged
+    # font, or one left by another build, counts as no cache entry.
+    if hashlib.sha256(font).hexdigest() != meta.get("font_sha256"):
+        return None
+    return IconSet(font, index)
 
 
 def _write_atomically(path: Path, data: bytes) -> None:
@@ -84,6 +93,7 @@ def _build_and_store(cache_dir: Path, prefix: str, raw: bytes) -> IconSet:
         "version": _CACHE_VERSION,
         "prefix": prefix,
         "last_modified": last_modified if isinstance(last_modified, (int, float)) else None,
+        "font_sha256": hashlib.sha256(font).hexdigest(),
         "icons": index,
         "skipped": parsed.skipped,
     }
@@ -92,7 +102,9 @@ def _build_and_store(cache_dir: Path, prefix: str, raw: bytes) -> IconSet:
     _write_atomically(font_path, font)
     # Written last: its presence marks a complete cache entry.
     _write_atomically(cache_dir / f"{prefix}.json", json.dumps(meta).encode("utf-8"))
-    return IconSet(font_path, index)
+    # Backed by the bytes, not the file: a later refresh replaces the file, and
+    # this object must keep drawing from the font its index belongs to.
+    return IconSet(font, index)
 
 
 async def _download(session: aiohttp.ClientSession, url: str, prefix: str) -> bytes:
@@ -148,7 +160,8 @@ async def load_iconify_set(
             failure the existing entry is left in place.
 
     Returns:
-        The icon set, backed by the cached font file.
+        The icon set, holding the font in memory. It keeps working unchanged
+        if the cache is refreshed or removed later.
 
     Raises:
         ValueError: If ``prefix`` is not a valid Iconify prefix.
@@ -178,5 +191,5 @@ async def load_iconify_set(
         return await asyncio.to_thread(_build_and_store, directory, prefix, raw)
     except IconSetLoadError:
         raise
-    except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as err:
+    except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError, ArithmeticError, RecursionError) as err:
         raise IconSetLoadError(f"Failed to load icon set '{prefix}': {err or type(err).__name__}") from err

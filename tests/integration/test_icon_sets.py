@@ -161,3 +161,16 @@ async def test_curved_icon_stays_close_to_bundled_mdi_glyph(size):
     inked = sum(1 for p in bundled.getdata() if p == 0)
     assert inked > 0
     assert differing <= inked * 0.01
+
+
+async def test_sequence_raises_for_invalid_size():
+    element = {"type": "icon_sequence", "icons": ["mdi:home"], "x": 0, "y": 0, "size": 0}
+    with pytest.raises(ValueError):
+        await _render([element])
+
+
+async def test_sequence_raises_for_broken_icon_font():
+    broken = IconSet(b"not a font", {"x": "F0000"})
+    element = {"type": "icon_sequence", "icons": ["bad:x"], "x": 0, "y": 0, "size": 16}
+    with pytest.raises(ValueError, match="Failed to load icon font"):
+        await _render([element], icon_sets={"bad": broken})

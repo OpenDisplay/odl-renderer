@@ -81,3 +81,30 @@ def test_missing_fonttools_names_the_extra(monkeypatch):
     monkeypatch.setitem(sys.modules, "fontTools", None)
     with pytest.raises(ImportError, match=r"odl-renderer\[icons\]"):
         build_icon_font({"sq": SQUARE})
+
+
+def test_out_of_range_icons_do_not_fail_the_whole_set(caplog):
+    icons = {
+        "ok": SQUARE,
+        "huge": IconPath(0, 0, 24, 24, "M0 0h99999v1z"),
+        "tiny-box": IconPath(0, 0, 1e-9, 1e-9, "M0 0h1v1z"),
+        "far-away": IconPath(1e9, 0, 24, 24, "M0 0h1v1z"),
+        "overflow": IconPath(0, 0, 10**400, 24, "M0 0h1v1z"),
+        "not-a-number": IconPath(0, 0, "24", 24, "M0 0h1v1z"),
+    }
+    with caplog.at_level(logging.WARNING):
+        data, index = build_icon_font(icons)
+    assert list(index) == ["ok"]
+    assert ImageFont.truetype(io.BytesIO(data), 24).getmask(chr(0xF0000), mode="1").getbbox() is not None
+    for name in icons:
+        assert (f"'{name}'" in caplog.text) == (name != "ok")
+
+
+def test_multi_path_icon_with_relative_move_lands_where_svg_puts_it():
+    from odl_renderer.iconsets import parse_iconify
+
+    body = '<path d="M2 2h4v4H2z"/><path d="m10 10h4v4h-4z"/>'
+    icons = parse_iconify({"width": 24, "height": 24, "icons": {"two": {"body": body}}}).icons
+    data, index = build_icon_font(icons)
+    x_min, _, x_max, _ = _bounds(TTFont(io.BytesIO(data)), index["two"])
+    assert (x_min, x_max) == pytest.approx((2 / 24 * 512, 14 / 24 * 512), abs=1.5)

@@ -92,3 +92,19 @@ def test_not_an_icon_set_raises_value_error(data):
 @pytest.mark.parametrize("icon", [{}, {"body": 5}, "nope", None])
 def test_icon_without_string_body_is_skipped(icon):
     assert parse_iconify(_set({"bad": icon})).skipped == {"bad": "unparseable body"}
+
+
+def test_later_path_starting_with_relative_move_is_made_absolute():
+    body = '<path d="M2 2h4v4H2z"/><path d="m10 10h4v4h-4z"/>'
+    assert parse_iconify(_set({"two": {"body": body}})).icons["two"].d == "M2 2h4v4H2z M10 10h4v4h-4z"
+
+
+def test_relative_move_with_implicit_lines_keeps_them_relative():
+    body = '<path d="M0 0h1v1z"/><path d="m1 1 2 2-3,0z"/><path d="m-.5.5e1l1 1z"/>'
+    assert parse_iconify(_set({"p": {"body": body}})).icons["p"].d == "M0 0h1v1z M1 1l2 2-3,0z M-.5 .5e1l1 1z"
+
+
+@pytest.mark.parametrize("width", [float("inf"), float("nan"), 10**400])
+def test_non_finite_dimensions_are_skipped(width):
+    icon = {"body": f'<path d="{SQUARE}"/>', "width": width}
+    assert parse_iconify(_set({"bad": icon})).skipped == {"bad": "invalid dimensions"}

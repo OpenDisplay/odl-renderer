@@ -185,10 +185,11 @@ def draw_icon_sequence(ctx: DrawingContext, element: dict[str, Any]) -> None:
     for value in element["icons"]:
         try:
             icon_set, char = _resolve_icon(ctx, value)
-            font = icon_set.get_font(size)
         except ValueError as err:
             _LOGGER.warning("Skipping icon '%s': %s", value, err)
             continue
+        # Outside the try: an invalid size or an unusable font fails the element.
+        font = icon_set.get_font(size)
 
         draw.text(
             (current_x, current_y),

@@ -36,7 +36,16 @@ async def server():
     async def huge(request):
         return web.Response(body=b" " * 2048)
 
+    async def deeply_nested(request):
+        return web.Response(text="[" * 200_000)
+
+    async def grown(request):
+        icons = {"aaa": {"body": '<path fill="currentColor" d="M11 11h2v2h-2z"/>'}, **SHAPES["icons"]}
+        return web.json_response({**SHAPES, "icons": icons})
+
     app = web.Application()
+    app.router.add_get("/nested.json", deeply_nested)
+    app.router.add_get("/grown.json", grown)
     app.router.add_get("/shapes.json", shapes)
     app.router.add_get("/not-json.json", not_json)
     app.router.add_get("/empty.json", empty_set)
@@ -139,7 +148,7 @@ async def test_unreachable_host_raises_load_error(tmp_path):
 
 async def test_oversized_body_is_refused(server, tmp_path, monkeypatch):
     monkeypatch.setattr("odl_renderer.iconify.MAX_DOWNLOAD_BYTES", 1024)
-    with pytest.raises(IconSetLoadError, match="Failed to load icon set"):
+    with pytest.raises(IconSetLoadError, match="exceeds"):
         await load_iconify_set("shapes", tmp_path, url=_url(server, "huge"))
 
 
@@ -168,3 +177,45 @@ def test_default_url_points_at_iconify():
     assert ICONIFY_URL_TEMPLATE.format(prefix="cbi") == (
         "https://raw.githubusercontent.com/iconify/icon-sets/master/json/cbi.json"
     )
+
+
+async def _ink_box(icons, name="square", size=48):
+    element = {"type": "icon", "value": f"s:{name}", "x": 6, "y": 6, "size": size}
+    image = await generate_image(60, 60, [element], icon_sets={"s": icons})
+    return image.convert("L").point(lambda p: 255 if p < 128 else 0).getbbox()
+
+
+async def test_deeply_nested_json_raises_load_error(server, tmp_path):
+    with pytest.raises(IconSetLoadError, match="Failed to load icon set"):
+        await load_iconify_set("shapes", tmp_path, url=_url(server, "nested"))
+
+
+@pytest.mark.parametrize("damage", ["truncate", "empty", "garbage"])
+async def test_damaged_cached_font_is_rebuilt(server, tmp_path, damage):
+    await load_iconify_set("shapes", tmp_path, url=_url(server))
+    font = tmp_path / "shapes.ttf"
+    content = font.read_bytes()
+    font.write_bytes({"truncate": content[: len(content) // 2], "empty": b"", "garbage": b"x" * len(content)}[damage])
+    icons = await load_iconify_set("shapes", tmp_path, url=_url(server))
+    assert server.hits["count"] == 2
+    assert await _ink_box(icons) == pytest.approx((10, 10, 50, 50), abs=1)
+
+
+async def test_refresh_does_not_change_icons_of_a_live_icon_set(server, tmp_path):
+    old = await load_iconify_set("shapes", tmp_path, url=_url(server))
+    new = await load_iconify_set("shapes", tmp_path, url=_url(server, "grown"), refresh=True)
+    assert new.char("aaa") is not None and old.char("aaa") is None
+    # Size 48 was never loaded on the old object, so its font is opened only now.
+    # "box" had the first code point, which the rebuilt font gives to "aaa".
+    assert await _ink_box(old, "box") == pytest.approx((10, 10, 50, 50), abs=1)
+    assert await _ink_box(new) == pytest.approx((10, 10, 50, 50), abs=1)
+
+
+async def test_font_from_another_build_is_not_paired_with_the_index(server, tmp_path):
+    await load_iconify_set("shapes", tmp_path, url=_url(server))
+    index_file = (tmp_path / "shapes.json").read_bytes()
+    await load_iconify_set("shapes", tmp_path, url=_url(server, "grown"), refresh=True)
+    (tmp_path / "shapes.json").write_bytes(index_file)  # as after a crash between the two writes
+    icons = await load_iconify_set("shapes", tmp_path, url=_url(server))
+    assert server.hits["count"] == 2  # shapes twice; "grown" is a different route
+    assert await _ink_box(icons, "box") == pytest.approx((10, 10, 50, 50), abs=1)

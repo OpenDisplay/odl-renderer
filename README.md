@@ -807,24 +807,20 @@ Icons from other icon sets are used exactly like MDI icons: write the set's pref
 <!-- screenshot: icon_sets -->
 ```yaml
 [
-    {"type": "icon", "value": "maki:lighthouse", "x": 62, "y": 50, "size": 56, "anchor": "mm"},
-    {"type": "icon", "value": "maki:bicycle", "x": 148, "y": 50, "size": 56, "color": "red", "anchor": "mm"},
-    {"type": "icon", "value": "mdi:home", "x": 234, "y": 50, "size": 56, "anchor": "mm"},
-    {
-        "type": "icon_sequence",
-        "icons": ["maki:cafe", "maki:restaurant", "mdi:weather-sunny", "maki:ferry"],
-        "x": 94,
-        "y": 108,
-        "size": 24,
-        "spacing": 12,
-        "anchor": "mm",
-    },
+    {"type": "icon", "value": "mdi:castle", "x": 37, "y": 50, "size": 56, "anchor": "mm"},
+    {"type": "icon", "value": "maki:castle", "x": 111, "y": 50, "size": 56, "anchor": "mm"},
+    {"type": "icon", "value": "pixelarticons:castle", "x": 185, "y": 50, "size": 56, "anchor": "mm"},
+    {"type": "icon", "value": "memory:castle", "x": 259, "y": 50, "size": 56, "anchor": "mm"},
+    {"type": "text", "value": "mdi", "x": 37, "y": 106, "font": "ppb", "size": 10, "anchor": "mm"},
+    {"type": "text", "value": "maki", "x": 111, "y": 106, "font": "ppb", "size": 10, "anchor": "mm"},
+    {"type": "text", "value": "pixelarticons", "x": 185, "y": 106, "font": "ppb", "size": 10, "anchor": "mm"},
+    {"type": "text", "value": "memory", "x": 259, "y": 106, "font": "ppb", "size": 10, "anchor": "mm"},
 ]
 ```
 
 ![custom icon sets example](https://raw.githubusercontent.com/OpenDisplay/odl-renderer/main/docs/screenshots/icon_sets.png)
 
-Here `maki:` is the [Maki](https://icon-sets.iconify.design/maki/) set and `mdi:` the built-in one. Which prefixes are available is decided by the application that renders the image, so check its documentation for the sets it offers.
+The same castle from four sets: the built-in `mdi:`, then [Maki](https://icon-sets.iconify.design/maki/), [Pixelarticons](https://icon-sets.iconify.design/pixelarticons/) and [Memory](https://icon-sets.iconify.design/memory/). Icons from different sets can be mixed freely, also inside one `icon_sequence`. Which prefixes are available is decided by the application that renders the image, so check its documentation for the sets it offers.
 
 **If an icon does not appear**
 
@@ -844,7 +840,9 @@ Any set published by [Iconify](https://icon-sets.iconify.design/) can be loaded,
 | Font Awesome 6 Solid | `fa6-solid` | all |
 | Simple Icons | `simple-icons` | all |
 | Maki | `maki` | all |
+| Memory | `memory` | all |
 | Custom Brand Icons | `cbi` | 97% |
+| Pixelarticons | `pixelarticons` | 83% |
 | Phosphor | `ph` | 83% |
 | Bootstrap Icons | `bi` | 46% |
 | Tabler | `tabler` | 18% |

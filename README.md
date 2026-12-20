@@ -741,15 +741,15 @@ Straight line between two points with optional dashing.
 
 ## Icons
 
-Icons use the bundled [Material Design Icons](https://pictogrammers.com/library/mdi/) font (7,000+ icons). Pass the icon name with or without the `mdi:` prefix.
+Icons use the bundled [Material Design Icons](https://pictogrammers.com/library/mdi/) font (7,000+ icons). Pass the icon name with or without the `mdi:` prefix. Other icon sets can be added and are addressed by their own prefix, see [custom icon sets](#custom-icon-sets).
 
 ### `icon`
 
-Single MDI icon.
+Single icon.
 
 | Field    | Required | Default   | Notes                                    |
 |----------|----------|-----------|------------------------------------------|
-| `value`  | yes      | —         | Icon name, e.g. `"home"` or `"mdi:home"` |
+| `value`  | yes      | —         | Icon name, e.g. `"home"`, `"mdi:home"` or `"my:some-icon"` |
 | `x`      | yes      | —         | X position                               |
 | `y`      | yes      | —         | Y position                               |
 | `size`   | yes      | —         | Icon size in pixels                      |
@@ -773,11 +773,11 @@ Single MDI icon.
 
 ### `icon_sequence`
 
-Row or column of MDI icons.
+Row or column of icons. Icons from different sets can be mixed.
 
 | Field       | Required | Default    | Notes                                    |
 |-------------|----------|------------|------------------------------------------|
-| `icons`     | yes      | —          | List of icon names                       |
+| `icons`     | yes      | —          | List of icon names, with or without prefix |
 | `x`         | yes      | —          | Starting X                               |
 | `y`         | yes      | —          | Starting Y                               |
 | `size`      | yes      | —          | Icon size in pixels                      |
@@ -797,6 +797,99 @@ Row or column of MDI icons.
 ```
 
 ![icon_sequence example](https://raw.githubusercontent.com/OpenDisplay/odl-renderer/main/docs/screenshots/icon_sequence.png)
+
+---
+
+### Custom icon sets
+
+Icons from other icon sets are used exactly like MDI icons: write the set's prefix in front of the icon name. Every field of `icon` and `icon_sequence` works the same way, and a custom icon takes up the same space as an MDI icon of the same size.
+
+<!-- screenshot: icon_sets -->
+```yaml
+[
+    {"type": "icon", "value": "mdi:castle", "x": 37, "y": 26, "size": 40, "anchor": "mm"},
+    {"type": "icon", "value": "maki:castle", "x": 111, "y": 26, "size": 40, "anchor": "mm"},
+    {"type": "icon", "value": "pixelarticons:castle", "x": 185, "y": 26, "size": 40, "anchor": "mm"},
+    {"type": "icon", "value": "memory:castle", "x": 259, "y": 26, "size": 40, "anchor": "mm"},
+    {"type": "text", "value": "mdi", "x": 37, "y": 56, "font": "ppb", "size": 10, "anchor": "mm"},
+    {"type": "text", "value": "maki", "x": 111, "y": 56, "font": "ppb", "size": 10, "anchor": "mm"},
+    {"type": "text", "value": "pixelarticons", "x": 185, "y": 56, "font": "ppb", "size": 10, "anchor": "mm"},
+    {"type": "text", "value": "memory", "x": 259, "y": 56, "font": "ppb", "size": 10, "anchor": "mm"},
+    {
+        "type": "icon_sequence",
+        "icons": ["cbi:rooms-garage", "cbi:rooms-kitchen", "cbi:rooms-staircase", "cbi:bulb-filament-candle", "cbi:3dprinter-printing"],
+        "x": 80,
+        "y": 98,
+        "size": 32,
+        "spacing": 12,
+        "anchor": "lm",
+    },
+    {"type": "text", "value": "cbi", "x": 37, "y": 98, "font": "ppb", "size": 10, "anchor": "mm"},
+]
+```
+
+![custom icon sets example](https://raw.githubusercontent.com/OpenDisplay/odl-renderer/main/docs/screenshots/icon_sets.png)
+
+The top row is the same castle from four sets: the built-in `mdi:`, then [Maki](https://icon-sets.iconify.design/maki/), [Pixelarticons](https://icon-sets.iconify.design/pixelarticons/) and [Memory](https://icon-sets.iconify.design/memory/). The bottom row is from [Custom Brand Icons](https://icon-sets.iconify.design/cbi/) (`cbi`), which adds smart-home devices and brands that MDI does not have. Icons from different sets can be mixed freely, also inside one `icon_sequence`. Which prefixes are available is decided by the application that renders the image, so check its documentation for the sets it offers.
+
+**If an icon does not appear**
+
+| What happens | Why |
+|---|---|
+| Error `Unknown icon set 'xyz'` | The application has not loaded a set under that prefix. |
+| Error `Icon 'abc' not found in icon set 'xyz'` | The set has no icon of that name, or the icon could not be converted (see below). |
+| An icon is missing from an `icon_sequence` | Same causes. A sequence skips the icon and logs a warning; the other icons close the gap. |
+
+**Which icon sets work**
+
+Any set published by [Iconify](https://icon-sets.iconify.design/) can be loaded, but only single-colour icons drawn as filled shapes can be converted. Sets drawn as outlines mostly cannot, and multi-colour icons are not supported.
+
+| Icon set | Iconify prefix | Usable icons |
+|---|---|---|
+| Material Symbols | `material-symbols` | all |
+| Font Awesome 6 Solid | `fa6-solid` | all |
+| Simple Icons | `simple-icons` | all |
+| Maki | `maki` | all |
+| Memory | `memory` | all |
+| Custom Brand Icons | `cbi` | 97% |
+| Pixelarticons | `pixelarticons` | 83% |
+| Phosphor | `ph` | 83% |
+| Bootstrap Icons | `bi` | 46% |
+| Tabler | `tabler` | 18% |
+| Heroicons | `heroicons` | 14% |
+| Lucide | `lucide` | none |
+
+Measured in December 2026. No icon sets other than MDI are shipped with this package. They are downloaded on the machine that renders, and remain subject to their own licences and trademarks.
+
+#### Adding icon sets to an application
+
+This part is for developers who call `generate_image` themselves. Loading a set needs the `icons` extra:
+
+```bash
+pip install "odl-renderer[icons]"
+```
+
+```python
+from odl_renderer import generate_image, load_iconify_set
+
+maki = await load_iconify_set("maki", cache_dir="/path/to/cache")
+
+image = await generate_image(
+    width=296,
+    height=128,
+    elements=[{"type": "icon", "value": "maki:lighthouse", "x": 10, "y": 10, "size": 48}],
+    icon_sets={"maki": maki},
+)
+```
+
+- The key in `icon_sets` is the prefix users write. It does not have to match the Iconify prefix: `{"phu": cbi}` makes `phu:eggs` work.
+- The first load of a set downloads it and takes a few seconds (about 2 seconds for 1,900 icons on a laptop, longer on a single-board computer). After that it is read from `cache_dir`, also offline.
+- Asking for the same set and `cache_dir` again returns the same object, so it is cheap to call wherever it is needed, and applications that use the same directory share the download.
+- In Home Assistant, use `hass.config.cache_path("odl_renderer", "icon_sets")` as `cache_dir`. Integrations that all use this path share one cache, and Home Assistant keeps that directory out of backups.
+- `refresh=True` downloads the set again, for example to pick up new icons.
+- A set that cannot be loaded raises `IconSetLoadError`. `allow_source`, if you use one, is asked about the download URL.
+
+A runnable example is in [`examples/custom_icon_sets.py`](examples/custom_icon_sets.py). For icon data that does not come from Iconify's repository, `parse_iconify`, `build_icon_font` and `IconSet` do the same steps one at a time; see their docstrings.
 
 ---
 

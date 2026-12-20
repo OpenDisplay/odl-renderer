@@ -1,0 +1,129 @@
+import pytest
+
+from odl_renderer.iconsets import IconPath, parse_iconify
+
+SQUARE = "M2 2h20v20H2z"
+
+
+def _set(icons, **extra):
+    return {"prefix": "t", "icons": icons, **extra}
+
+
+def test_single_path_with_set_dimensions():
+    parsed = parse_iconify(_set({"sq": {"body": f'<path fill="currentColor" d="{SQUARE}"/>'}}, width=24, height=24))
+    assert parsed.icons == {"sq": IconPath(0, 0, 24, 24, SQUARE)}
+    assert parsed.skipped == {}
+
+
+def test_default_dimensions_are_16():
+    parsed = parse_iconify(_set({"sq": {"body": f'<path d="{SQUARE}"/>'}}))
+    assert (parsed.icons["sq"].width, parsed.icons["sq"].height) == (16, 16)
+
+
+def test_per_icon_dimensions_override_set():
+    icon = {"body": f'<path d="{SQUARE}"/>', "left": 1, "top": 2, "width": 48, "height": 32}
+    parsed = parse_iconify(_set({"sq": icon}, width=24, height=24))
+    assert parsed.icons["sq"] == IconPath(1, 2, 48, 32, SQUARE)
+
+
+def test_multiple_paths_are_joined():
+    body = '<path fill="currentColor" d="M0 0h1v1z"/><path d="M5 5h1v1z" fill="currentColor"></path>'
+    assert parse_iconify(_set({"two": {"body": body}})).icons["two"].d == "M0 0h1v1z M5 5h1v1z"
+
+
+def test_nonzero_fill_rule_and_clip_rule_accepted():
+    body = f'<path fill="currentColor" fill-rule="nonzero" clip-rule="evenodd" d="{SQUARE}"/>'
+    assert "ok" in parse_iconify(_set({"ok": {"body": body}})).icons
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        (f'<path fill="currentColor" fill-rule="evenodd" d="{SQUARE}"/>', "fill-rule evenodd"),
+        ('<circle cx="12" cy="12" r="5"/>', "unsupported element <circle>"),
+        (f'<g><path d="{SQUARE}"/></g>', "unsupported element <g>"),
+        (f'<path d="{SQUARE}" transform="rotate(45)"/>', "unsupported attribute 'transform'"),
+        (f'<path d="{SQUARE}" fill="#f00"/>', "unsupported fill '#f00'"),
+        ('<path fill="currentColor"/>', "missing path data"),
+        ("", "unparseable body"),
+        ("just text", "unparseable body"),
+    ],
+)
+def test_skip_reasons(body, reason):
+    parsed = parse_iconify(_set({"bad": {"body": body}}))
+    assert parsed.icons == {}
+    assert parsed.skipped == {"bad": reason}
+
+
+def test_plain_alias_and_alias_chain():
+    data = _set(
+        {"sq": {"body": f'<path d="{SQUARE}"/>'}},
+        aliases={"a": {"parent": "sq"}, "b": {"parent": "a"}},
+    )
+    parsed = parse_iconify(data)
+    assert parsed.icons["a"] == parsed.icons["b"] == parsed.icons["sq"]
+
+
+def test_alias_problems_are_skipped():
+    data = _set(
+        {"sq": {"body": f'<path d="{SQUARE}"/>'}},
+        aliases={
+            "flip": {"parent": "sq", "hFlip": True},
+            "orphan": {"parent": "nope"},
+            "x": {"parent": "y"},
+            "y": {"parent": "x"},
+        },
+    )
+    skipped = parse_iconify(data).skipped
+    assert skipped["flip"] == "alias with transform"
+    assert skipped["orphan"] == skipped["x"] == skipped["y"] == "alias parent not found"
+
+
+def test_hidden_icons_are_included():
+    assert "h" in parse_iconify(_set({"h": {"body": f'<path d="{SQUARE}"/>', "hidden": True}})).icons
+
+
+@pytest.mark.parametrize("data", [{}, {"icons": []}, {"icons": "x"}, [], None])
+def test_not_an_icon_set_raises_value_error(data):
+    with pytest.raises(ValueError, match="Iconify"):
+        parse_iconify(data)
+
+
+@pytest.mark.parametrize("icon", [{}, {"body": 5}, "nope", None])
+def test_icon_without_string_body_is_skipped(icon):
+    assert parse_iconify(_set({"bad": icon})).skipped == {"bad": "unparseable body"}
+
+
+def test_later_path_starting_with_relative_move_is_made_absolute():
+    body = '<path d="M2 2h4v4H2z"/><path d="m10 10h4v4h-4z"/>'
+    assert parse_iconify(_set({"two": {"body": body}})).icons["two"].d == "M2 2h4v4H2z M10 10h4v4h-4z"
+
+
+def test_relative_move_with_implicit_lines_keeps_them_relative():
+    body = '<path d="M0 0h1v1z"/><path d="m1 1 2 2-3,0z"/><path d="m-.5.5e1l1 1z"/>'
+    assert parse_iconify(_set({"p": {"body": body}})).icons["p"].d == "M0 0h1v1z M1 1l2 2-3,0z M-.5 .5e1l1 1z"
+
+
+@pytest.mark.parametrize("width", [float("inf"), float("nan"), 10**400])
+def test_non_finite_dimensions_are_skipped(width):
+    icon = {"body": f'<path d="{SQUARE}"/>', "width": width}
+    assert parse_iconify(_set({"bad": icon})).skipped == {"bad": "invalid dimensions"}
+
+
+def test_malformed_aliases_are_skipped():
+    data = _set(
+        {"sq": {"body": f'<path d="{SQUARE}"/>'}}, aliases={"a": "sq", "b": {"parent": 5}, "sq": {"parent": "x"}}
+    )
+    parsed = parse_iconify(data)
+    assert parsed.skipped == {"a": "alias parent not found", "b": "alias parent not found"}
+    assert parsed.icons["sq"].d == SQUARE
+
+
+def test_other_fill_rule_values_are_skipped():
+    body = f'<path fill-rule="inherit" d="{SQUARE}"/>'
+    assert parse_iconify(_set({"x": {"body": body}})).skipped == {"x": "unsupported attribute 'fill-rule'"}
+
+
+def test_set_level_dimensions_that_are_not_numbers_fall_back_to_defaults():
+    parsed = parse_iconify(_set({"sq": {"body": f'<path d="{SQUARE}"/>'}}, width="24"))
+    assert parsed.icons["sq"].width == 16

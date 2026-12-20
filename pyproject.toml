@@ -41,6 +41,10 @@ property = [
     "hypothesis>=6.151.12"
 ]
 
+icons = [
+    "fonttools>=4.47.0"
+]
+
 [project.urls]
 Homepage = "https://github.com/g4bri3lDev/odl-renderer"
 Repository = "https://github.com/g4bri3lDev/odl-renderer"
@@ -63,6 +67,10 @@ strict = true
 warn_return_any = true
 warn_unused_configs = true
 
+[[tool.mypy.overrides]]
+module = ["fontTools.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
@@ -80,4 +88,5 @@ test = [
     "pytest-cov>=7.1.0",
     "pytest-xdist>=3.8.0",
     "time-machine>=2.9.0",
+    "fonttools>=4.47.0",
 ]

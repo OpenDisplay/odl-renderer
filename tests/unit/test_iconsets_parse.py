@@ -41,7 +41,7 @@ def test_nonzero_fill_rule_and_clip_rule_accepted():
     [
         (f'<path fill="currentColor" fill-rule="evenodd" d="{SQUARE}"/>', "fill-rule evenodd"),
         ('<circle cx="12" cy="12" r="5"/>', "unsupported element <circle>"),
-        (f'<g><path d="{SQUARE}"/></g>', "unsupported element <g>"),
+        (f'<defs><path d="{SQUARE}"/></defs>', "unsupported element <defs>"),
         (f'<path d="{SQUARE}" transform="rotate(45)"/>', "unsupported attribute 'transform'"),
         (f'<path d="{SQUARE}" fill="#f00"/>', "unsupported fill '#f00'"),
         ('<path fill="currentColor"/>', "missing path data"),
@@ -127,3 +127,63 @@ def test_other_fill_rule_values_are_skipped():
 def test_set_level_dimensions_that_are_not_numbers_fall_back_to_defaults():
     parsed = parse_iconify(_set({"sq": {"body": f'<path d="{SQUARE}"/>'}}, width="24"))
     assert parsed.icons["sq"].width == 16
+
+
+A = "M0 0h1v1z"
+B = "M5 5h1v1z"
+
+
+@pytest.mark.parametrize(
+    ("body", "d"),
+    [
+        (f'<g fill="currentColor"><path d="{A}"/><path d="{B}"/></g>', f"{A} {B}"),
+        (f'<g><g fill="currentColor"><path d="{A}"/></g></g>', A),
+        (f'<path d="{A}"/><g><path d="{B}"/></g>', f"{A} {B}"),
+        (f'<g fill="none"><path fill="currentColor" d="{A}"/></g>', A),
+        (f'<g fill-rule="evenodd"><path fill-rule="nonzero" d="{A}"/></g>', A),
+        (f'<g fill="currentColor" fill-rule="nonzero" clip-rule="evenodd">\n  <path d="{A}"/>\n</g>', A),
+        (f'<g fill="none"><g fill="currentColor"><path d="{A}"/></g></g>', A),
+    ],
+)
+def test_groups_are_flattened(body, d):
+    parsed = parse_iconify(_set({"g": {"body": body}}))
+    assert parsed.skipped == {}
+    assert parsed.icons["g"].d == d
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        (f'<g fill="none"><path d="{A}"/></g>', "unsupported fill 'none'"),
+        (f'<g fill="currentColor"><g fill="none"><path d="{A}"/></g></g>', "unsupported fill 'none'"),
+        (f'<g fill="#f00"><path d="{A}"/></g>', "unsupported fill '#f00'"),
+        (f'<g fill-rule="evenodd"><path d="{A}"/></g>', "fill-rule evenodd"),
+        (
+            f'<g fill="currentColor" fill-rule="evenodd"><path d="{A}"/><path fill-rule="nonzero" d="{B}"/></g>',
+            "fill-rule evenodd",
+        ),
+        (
+            f'<g fill="none" stroke="currentColor" stroke-width="2"><path d="{A}"/></g>',
+            "unsupported attribute 'stroke'",
+        ),
+        (f'<g transform="translate(1 1)"><path d="{A}"/></g>', "unsupported attribute 'transform'"),
+        (f'<g opacity=".2"><path d="{A}"/></g>', "unsupported attribute 'opacity'"),
+        ('<g fill="currentColor"><circle r="2"/></g>', "unsupported element <circle>"),
+        ('<g fill="currentColor"></g>', "missing path data"),
+        (f'<g><path d="{A}"/>', "unparseable body"),
+        (f'<path d="{A}"/></g>', "unparseable body"),
+        (f'<g><path d="{A}"/></g></g>', "unparseable body"),
+        (f'<path d="{A}"><g/></path>', "unparseable body"),
+        (f'<g>text<path d="{A}"/></g>', "unparseable body"),
+    ],
+)
+def test_group_skip_reasons(body, reason):
+    parsed = parse_iconify(_set({"g": {"body": body}}))
+    assert parsed.icons == {}
+    assert parsed.skipped == {"g": reason}
+
+
+def test_very_deep_nesting_is_handled_without_recursion():
+    depth = 20_000
+    body = "<g>" * depth + f'<path d="{A}"/>' + "</g>" * depth
+    assert parse_iconify(_set({"deep": {"body": body}})).icons["deep"].d == A

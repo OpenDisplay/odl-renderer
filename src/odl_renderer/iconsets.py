@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import io
 import logging
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
+
+from PIL import ImageFont
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -56,6 +59,58 @@ class ParsedIconSet:
 
     icons: dict[str, IconPath] = field(default_factory=dict)
     skipped: dict[str, str] = field(default_factory=dict)
+
+
+class IconSet:
+    """A font of icons plus the index that maps icon names to its glyphs.
+
+    Create one instance per icon set and pass the same object to every
+    ``generate_image`` call: loaded fonts are cached on the instance, one per
+    size, so a fresh instance per render reloads the font each time. Instances
+    may be shared between concurrent renders.
+
+    Args:
+        font: Font file contents, or the path of a font file. Nothing is read
+            until the first icon is drawn.
+        index: ``{name: hex codepoint}``, as returned by ``build_icon_font``.
+    """
+
+    def __init__(self, font: bytes | str | os.PathLike[str], index: Mapping[str, str]) -> None:
+        self._font: bytes | str = font if isinstance(font, bytes) else os.fspath(font)
+        self._index: dict[str, str] = dict(index)
+        # No lock: a race between threads only loads the same font twice.
+        self._fonts: dict[int, ImageFont.FreeTypeFont] = {}
+
+    @property
+    def index(self) -> Mapping[str, str]:
+        """The ``{name: hex codepoint}`` index."""
+        return self._index
+
+    def char(self, name: str) -> str | None:
+        """Return the character that draws ``name``, or None if the set lacks it."""
+        codepoint = self._index.get(name)
+        if not codepoint:
+            return None
+        try:
+            return chr(int(codepoint, 16))
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+    def get_font(self, size: int) -> ImageFont.FreeTypeFont:
+        """Return the font at ``size`` pixels, loading it on first use.
+
+        Raises:
+            ValueError: If the font cannot be loaded.
+        """
+        font = self._fonts.get(size)
+        if font is None:
+            source = io.BytesIO(self._font) if isinstance(self._font, bytes) else self._font
+            try:
+                font = ImageFont.truetype(source, size)
+            except OSError as err:
+                raise ValueError(f"Failed to load icon font: {err}") from err
+            self._fonts[size] = font
+        return font
 
 
 def _path_data(body: str) -> tuple[str | None, str]:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 import aiohttp
@@ -13,6 +14,7 @@ from .coordinates import CoordinateParser
 # Import handler modules to trigger decorator registration
 from .elements import debug, icons, media, shapes, text, visualizations  # noqa: F401
 from .fonts import FontManager
+from .iconsets import IconSet
 from .registry import get_all_handlers, get_resolver
 from .transforms import apply_transform_region, has_transform
 from .types import DataProvider, DrawingContext, ElementType, SourceGuard, SourceNotAllowedError
@@ -30,6 +32,7 @@ async def generate_image(
     data_provider: DataProvider | None = None,
     font_dirs: list[str] | None = None,
     allow_source: SourceGuard | None = None,
+    icon_sets: Mapping[str, IconSet] | None = None,
 ) -> Image.Image:
     """Generate image from drawing instructions.
 
@@ -60,6 +63,11 @@ async def generate_image(
                       the source. Without it every URL and readable file can be loaded, so
                       pass one whenever elements come from an untrusted author. URL checks
                       run on the event loop; file checks run in the drawing thread.
+        icon_sets: Optional additional icon sets by prefix. An ``icon`` value of
+                   ``"phu:eggs"`` draws ``eggs`` from the set registered as ``"phu"``.
+                   The built-in Material Design Icons stay available as ``"mdi:..."``
+                   or without a prefix, and cannot be replaced. Create each IconSet
+                   once and pass the same object on every call.
 
     Returns:
         PIL.Image.Image in RGB or RGBA mode (full color, no dithering)
@@ -74,11 +82,27 @@ async def generate_image(
     if width <= 0 or height <= 0:
         raise ValueError(f"Invalid canvas dimensions: {width}x{height} (must be positive)")
 
+    for prefix in icon_sets or ():
+        if prefix == icons.MDI_PREFIX:
+            raise ValueError("icon_sets cannot replace the built-in 'mdi' set")
+        if not isinstance(prefix, str) or not prefix or ":" in prefix:
+            raise ValueError(f"Invalid icon set prefix: {prefix!r}")
+
     _LOGGER.debug("Generating image: %dx%d, background=%s, accent=%s", width, height, background, accent_color)
 
     resolved = await _resolve_elements(elements, session, data_provider, allow_source)
     return await asyncio.to_thread(
-        _render, width, height, resolved, background, accent_color, session, data_provider, font_dirs, allow_source
+        _render,
+        width,
+        height,
+        resolved,
+        background,
+        accent_color,
+        session,
+        data_provider,
+        font_dirs,
+        allow_source,
+        icon_sets,
     )
 
 
@@ -136,6 +160,7 @@ def _render(
     data_provider: DataProvider | None,
     font_dirs: list[str] | None,
     allow_source: SourceGuard | None,
+    icon_sets: Mapping[str, IconSet] | None = None,
 ) -> Image.Image:
     """Draw already-resolved elements onto a new canvas.
 
@@ -158,6 +183,7 @@ def _render(
         data_provider=data_provider,
         pos_y=0,
         allow_source=allow_source,
+        icon_sets=icon_sets,
     )
 
     # Get all registered handlers

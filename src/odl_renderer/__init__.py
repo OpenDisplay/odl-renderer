@@ -17,6 +17,7 @@ from .colors import (
 from .coordinates import CoordinateParser
 from .core import generate_image, should_show_element
 from .fonts import FontManager
+from .iconsets import IconPath, IconSet, ParsedIconSet, build_icon_font, parse_iconify
 from .measure import TextMetrics, line_pitch, measure_text
 from .types import DrawingContext, ElementType, SourceGuard, SourceKind, SourceNotAllowedError, TextSegment
 from .warmup import warmup
@@ -36,6 +37,11 @@ __all__ = [
     "ColorResolver",
     "CoordinateParser",
     "FontManager",
+    "IconPath",
+    "IconSet",
+    "ParsedIconSet",
+    "build_icon_font",
+    "parse_iconify",
     "TextMetrics",
     "line_pitch",
     "measure_text",

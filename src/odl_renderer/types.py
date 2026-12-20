@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
@@ -12,6 +13,7 @@ if TYPE_CHECKING:
     from .colors import ColorResolver
     from .coordinates import CoordinateParser
     from .fonts import FontManager
+    from .iconsets import IconSet
 
 
 # What an element is asking to load: an HTTP/HTTPS URL, or a file on disk
@@ -144,3 +146,4 @@ class DrawingContext:
     data_provider: "DataProvider | None" = None
     pos_y: int = 0
     allow_source: SourceGuard | None = None
+    icon_sets: "Mapping[str, IconSet] | None" = None

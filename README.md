@@ -834,6 +834,10 @@ image = await generate_image(
 
 **What is not supported.** Only icons made of plain single-colour paths can be converted. Multi-colour icons, icons using other SVG shapes, and paths with `fill-rule="evenodd"` are left out; `my-set.json` lists each one under `skipped` with the reason. A left-out icon behaves like an unknown name.
 
+In practice this means icon sets drawn as filled shapes work, and sets drawn as outlines with a stroke mostly do not. Measured in December 2026: Font Awesome 6 Solid (`fa6-solid`), Simple Icons (`simple-icons`) and Material Symbols (`material-symbols`) convert completely and Phosphor (`ph`) to 83%, while Bootstrap Icons (`bi`) reach 46%, Tabler (`tabler`) 18%, Heroicons (`heroicons`) 14% and Lucide (`lucide`) none.
+
+A runnable example is in [`examples/custom_icon_sets.py`](examples/custom_icon_sets.py).
+
 **Errors.** An `icon` with an unknown prefix or name raises `ValueError`. An `icon_sequence` logs a warning and skips that icon, which then takes no slot.
 
 **Icon data from elsewhere.** The loader is a convenience. The steps are available separately for icon data obtained some other way:

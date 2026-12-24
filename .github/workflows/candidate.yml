@@ -1,0 +1,61 @@
+name: Build Release Candidate
+
+# Builds the revision this workflow is run on ("Use workflow from"), normally the release PR's
+# branch. It publishes nothing: release.yml publishes these files once they are tested and approved.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # release-please does not update its PR for commits outside the changelog. Merging a PR that
+      # lacks some of main gives the tag another source tree than the candidate.
+      - name: Check that the revision contains main
+        if: github.ref_type != 'tag'
+        run: |
+          if ! git merge-base --is-ancestor origin/main HEAD; then
+            echo "::error::This revision lacks commits of main. Update the release PR's branch with:" \
+              "gh api -X PUT repos/$GITHUB_REPOSITORY/pulls/PR_NUMBER/update-branch"
+            exit 1
+          fi
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      # A release PR is complete only after release.yml has synced uv.lock on it.
+      - name: Check that uv.lock has the final version
+        run: uv lock --check
+
+      - name: Build the wheel and the source distribution
+        run: uv build --no-create-gitignore --out-dir "$RUNNER_TEMP/candidate/dist"
+
+      - name: Record the files
+        run: |
+          python3 scripts/release_candidate.py record "$RUNNER_TEMP/candidate" \
+            --revision "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" > "$RUNNER_TEMP/hashes.txt"
+          {
+            echo "Run \`$GITHUB_RUN_ID\`, revision \`$GITHUB_SHA\`"
+            echo '```'
+            cat "$RUNNER_TEMP/hashes.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Store the candidate
+        uses: actions/upload-artifact@v7
+        with:
+          name: candidate
+          path: ${{ runner.temp }}/candidate
+          if-no-files-found: error

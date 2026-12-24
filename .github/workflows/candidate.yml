@@ -18,7 +18,19 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      # release-please does not update its PR for commits outside the changelog. Merging a PR that
+      # lacks some of main gives the tag another source tree than the candidate.
+      - name: Check that the revision contains main
+        if: github.ref_type != 'tag'
+        run: |
+          if ! git merge-base --is-ancestor origin/main HEAD; then
+            echo "::error::This revision lacks commits of main. Update the release PR's branch with:" \
+              "gh api -X PUT repos/$GITHUB_REPOSITORY/pulls/PR_NUMBER/update-branch"
+            exit 1
+          fi
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5

@@ -1250,32 +1250,70 @@ For maintainers. Merging the release PR creates the tag and the GitHub release, 
 publishes the files of a tested candidate. Build and approve the candidate **before** merging the release PR, so a
 candidate that fails its tests never becomes a tag.
 
+### One-time setup
+
+Both halves are needed before the first release. With only one of them, anyone with write access can publish from a
+branch by editing the workflow there.
+
+- **GitHub:** create the environment `pypi` with required reviewers, limit its deployments to the branch `main`, and
+  preferably do not let administrators bypass the rules.
+- **PyPI:** add a trusted publisher for this repository with the workflow `release.yml` and the environment `pypi`, and
+  remove the existing one that has no environment.
+
+### Each release
+
 1. **Build.** Once the release PR has its `chore: sync uv.lock` commit, build the candidate from its branch:
 
    ```bash
    gh workflow run candidate.yml --ref release-please--branches--main--components--odl-renderer
    ```
 
+   The run stops if the branch lacks commits of `main`, because the merged source would then differ from the candidate.
+   release-please does not update its PR for commits outside the changelog, such as `chore:`. Update the branch and run
+   it again:
+
+   ```bash
+   gh api -X PUT repos/OpenDisplay/odl-renderer/pulls/<PR number>/update-branch
+   ```
+
    The run stores one artifact, `candidate`. It holds `dist/` and `record.json`, which lists the version, revision, run
    id, filenames and SHA-256 hashes.
 
-2. **Check.** Download it with `gh run download <run id> --name candidate --dir candidate`. Compare the record with the
-   run and the release PR, then install and test the files from `candidate/dist`. Keep the output of
-   `(cd candidate/dist && sha256sum *)`: these hashes are what you approve.
-
-3. **Merge** the release PR if its latest commit is still the candidate's revision. Do not merge anything else into
-   `main` first: that updates the release PR, which then needs a new candidate.
-
-4. **Publish** once the tag exists:
+2. **Check.** Download the candidate and save the hashes of the files you are about to test:
 
    ```bash
-   gh workflow run release.yml --ref main -f run_id=<run id> -f revision=<full commit id> -f version=<version> \
-     -f hashes="$(cd candidate/dist && sha256sum *)"
+   gh run download <run id> --name candidate --dir candidate
+   (cd candidate/dist && sha256sum *) > approved.txt
+   ```
+
+   Compare `record.json` with the run, the release PR and `approved.txt`, then install and test the files.
+
+3. **Merge.** Check right before merging that `main` has not moved. This must print `0`:
+
+   ```bash
+   gh api repos/OpenDisplay/odl-renderer/compare/main...<revision> --jq .behind_by
+   ```
+
+   Otherwise update the branch and start again at step 1. The merge below is refused if the PR's latest commit is not
+   the candidate's revision:
+
+   ```bash
+   gh pr merge <PR number> --merge --match-head-commit <revision>
+   ```
+
+4. **Publish** the approved files once the tag exists:
+
+   ```bash
+   gh workflow run release.yml --ref main -f run_id=<run id> -f revision=<revision> -f version=<version> \
+     -f hashes="$(cat approved.txt)"
    ```
 
    It uploads exactly those files. It stops before uploading if a file, hash, version, run or revision differs, if the
-   artifact has expired, or if the tag's source tree differs from the candidate's. The merge method does not matter,
-   because the trees are compared and not the commits.
+   artifact has expired, or if the tag's source tree differs from the candidate's.
 
-If the tag and the candidate differ, or the artifact has expired, build a new candidate with
-`--ref odl-renderer-v<version>`, then check and publish that one. Never move the tag.
+### When something went wrong
+
+- **The tag differs from the candidate, or the artifact has expired:** build a new candidate with
+  `--ref odl-renderer-v<version>`, then check and publish that one. Never move the tag.
+- **The release PR was merged before its `uv.lock` commit:** that version cannot be published, because its candidate
+  always fails the `uv.lock` check. Release the next patch version instead.

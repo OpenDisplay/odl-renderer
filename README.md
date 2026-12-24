@@ -1241,3 +1241,41 @@ Renders a coordinate grid over the image. Useful during layout development.
 ```
 
 ![debug_grid example](https://raw.githubusercontent.com/OpenDisplay/odl-renderer/main/docs/screenshots/debug_grid.png)
+
+---
+
+## Releasing
+
+For maintainers. Merging the release PR creates the tag and the GitHub release, but nothing reaches PyPI until somebody
+publishes the files of a tested candidate. Build and approve the candidate **before** merging the release PR, so a
+candidate that fails its tests never becomes a tag.
+
+1. **Build.** Once the release PR has its `chore: sync uv.lock` commit, build the candidate from its branch:
+
+   ```bash
+   gh workflow run candidate.yml --ref release-please--branches--main--components--odl-renderer
+   ```
+
+   The run stores one artifact, `candidate`. It holds `dist/` and `record.json`, which lists the version, revision, run
+   id, filenames and SHA-256 hashes.
+
+2. **Check.** Download it with `gh run download <run id> --name candidate --dir candidate`. Compare the record with the
+   run and the release PR, then install and test the files from `candidate/dist`. Keep the output of
+   `(cd candidate/dist && sha256sum *)`: these hashes are what you approve.
+
+3. **Merge** the release PR if its latest commit is still the candidate's revision. Do not merge anything else into
+   `main` first: that updates the release PR, which then needs a new candidate.
+
+4. **Publish** once the tag exists:
+
+   ```bash
+   gh workflow run release.yml --ref main -f run_id=<run id> -f revision=<full commit id> -f version=<version> \
+     -f hashes="$(cd candidate/dist && sha256sum *)"
+   ```
+
+   It uploads exactly those files. It stops before uploading if a file, hash, version, run or revision differs, if the
+   artifact has expired, or if the tag's source tree differs from the candidate's. The merge method does not matter,
+   because the trees are compared and not the commits.
+
+If the tag and the candidate differ, or the artifact has expired, build a new candidate with
+`--ref odl-renderer-v<version>`, then check and publish that one. Never move the tag.

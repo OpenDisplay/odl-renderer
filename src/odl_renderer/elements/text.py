@@ -1,13 +1,20 @@
 from __future__ import annotations
 
 import logging
-import re
 from typing import Any, List, Tuple
 
 from PIL import ImageDraw, ImageFont
 
-from odl_renderer.colors import COLOR_TOKEN_PATTERN
 from odl_renderer.coordinates import coerce_number
+from odl_renderer.measure import (
+    TextBlock,
+    break_text,
+    layout_text,
+    line_pitch,
+    parse_colored_text,
+)
+from odl_renderer.measure import _truncate_to_width as _truncate_to_width  # imported from here by existing callers
+from odl_renderer.measure import _wrap_to_width as _wrap_to_width
 from odl_renderer.registry import element_handler
 from odl_renderer.types import DrawingContext, ElementType, TextSegment
 
@@ -25,6 +32,7 @@ def draw_text(ctx: DrawingContext, element: dict[str, Any]) -> None:
     - Text truncation with ellipsis
     - Multiple anchoring options
     - Font selection and sizing
+    - ``exact_layout``, which draws exactly what ``measure_text(exact_layout=True)`` reports
 
     Args:
         ctx: Drawing context
@@ -57,13 +65,25 @@ def draw_text(ctx: DrawingContext, element: dict[str, Any]) -> None:
     if max_width is not None:
         max_width = ctx.coords.parse_size(max_width, is_width=True)
 
+    if element.get("exact_layout", False):
+        max_lines = element.get("max_lines")
+        block = layout_text(
+            text,
+            font,
+            max_width,
+            truncate=bool(element.get("truncate", False)),
+            max_lines=None if max_lines is None else int(coerce_number(max_lines, 1)),
+            spacing=int(coerce_number(spacing, 5)),
+            stroke_width=stroke_width,
+            parse_colors=bool(element.get("parse_colors", False)),
+            default_color=element.get("color", "black"),
+        )
+        height = block.metrics.height
+        ctx.pos_y = _draw_block(ctx, draw, block, font, (x, y), anchor or "la", align, height, stroke_fill)
+        return
+
     # Handle text wrapping if max_width is specified
-    final_text = text
-    if max_width is not None:
-        if element.get("truncate", False):
-            final_text = _truncate_to_width(text, font, max_width)
-        else:
-            final_text = _wrap_to_width(text, font, max_width)
+    final_text = break_text(text, font, max_width, truncate=element.get("truncate", False))
 
     # Set appropriate anchor based on line count
     if not anchor:
@@ -183,6 +203,22 @@ def draw_multiline(ctx: DrawingContext, element: dict[str, Any]) -> None:
     # render a non-string (e.g. a number) here.
     lines = str(element["value"]).replace("\n", "").split(element["delimiter"])
 
+    if element.get("exact_layout", False):
+        block = layout_text(
+            "\n".join(lines),
+            font,
+            spacing=offset_y - line_pitch(font, 0, stroke_width),
+            stroke_width=stroke_width,
+            parse_colors=bool(element.get("parse_colors", False)),
+            default_color=element.get("color", "black"),
+        )
+        # Every line hangs on ``x`` by itself and ``y`` belongs to the first line, as in legacy
+        # plain drawing, so ``align`` has no effect.
+        line_align = {"m": "center", "r": "right"}.get(anchor[:1], "left")
+        first_height = block.metrics.height - (len(block.lines) - 1) * offset_y
+        ctx.pos_y = _draw_block(ctx, draw, block, font, (x, current_y), anchor, line_align, first_height, stroke_fill)
+        return
+
     max_y = current_y
     for line in lines:
         if element.get("parse_colors", False):
@@ -216,78 +252,74 @@ def draw_multiline(ctx: DrawingContext, element: dict[str, Any]) -> None:
     ctx.pos_y = max_y
 
 
+def _draw_block(
+    ctx: DrawingContext,
+    draw: ImageDraw.ImageDraw,
+    block: TextBlock,
+    font: ImageFont.FreeTypeFont,
+    position: tuple[int, int],
+    anchor: str,
+    align: str,
+    anchor_height: int,
+    stroke_fill: Any,
+) -> int:
+    """Draw a block laid out by ``layout_text()`` and return the y just below it.
+
+    The anchor refers to the measured box, never to the ink, so changing text (such as the
+    digits of a clock) keeps its baseline.
+
+    Args:
+        ctx: Drawing context, used to resolve colors.
+        draw: Draw object to draw on.
+        block: The laid out text.
+        font: Font the block was laid out with.
+        position: The anchor point.
+        anchor: Two letters as in Pillow: ``l``/``m``/``r``, then ``a``/``t`` (top), ``m``
+            (middle), ``s`` (first baseline) or ``b``/``d`` (bottom).
+        align: ``left``, ``center`` or ``right``: places narrower lines inside the block.
+        anchor_height: Height that a middle or bottom anchor refers to.
+        stroke_fill: Resolved color of the stroke.
+    """
+    metrics = block.metrics
+    if len(anchor) != 2 or anchor[0] not in "lmr" or anchor[1] not in "atmsbd":
+        raise ValueError(f"Unsupported text anchor {anchor!r}")
+    if align not in ("left", "center", "right"):
+        _LOGGER.warning("Unknown alignment '%s', defaulting to left", align)
+
+    left = position[0] - {"l": 0, "m": metrics.width // 2, "r": metrics.width}[anchor[0]]
+    top = position[1]
+    match anchor[1]:
+        case "m":
+            top -= anchor_height // 2
+        case "s":
+            top -= metrics.baseline
+        case "b" | "d":
+            top -= anchor_height
+
+    for index, line in enumerate(block.lines):
+        spare = metrics.width - line.width
+        line_x = left + block.stroke_width + {"center": spare // 2, "right": spare}.get(align, 0)
+        baseline = top + metrics.baseline + index * block.pitch
+        if block.stroke_width:
+            # Stroke the whole line first, so it cannot cover glyphs of another color.
+            draw.text(
+                (line_x, baseline),
+                line.text,
+                fill=stroke_fill,
+                font=font,
+                anchor="ls",
+                stroke_width=block.stroke_width,
+                stroke_fill=stroke_fill,
+            )
+        for text, color in line.colored_prefixes():
+            draw.text((line_x, baseline), text, fill=ctx.colors.resolve(color), font=font, anchor="ls")
+    return top + metrics.height
+
+
 def _line_height(font: ImageFont.FreeTypeFont) -> int:
     """Return a line height in pixels using ascender/descender-bearing sample chars."""
     bbox = font.getbbox("Ay")
     return int(bbox[3] - bbox[1])
-
-
-def _truncate_to_width(text: str, font: ImageFont.FreeTypeFont, max_width: float, ellipsis: str = "...") -> str:
-    """Truncate *text* with an ellipsis so it fits within *max_width* pixels.
-
-    Binary-searches the cut point (O(n log n)) instead of trimming one character at
-    a time and re-measuring the whole string on each step (O(n^2)), which could take
-    seconds on the event loop for a long templated string.
-
-    Args:
-        text: The text to fit.
-        font: Font used to measure widths.
-        max_width: Maximum width in pixels.
-        ellipsis: String appended to indicate truncation.
-
-    Returns:
-        The original text if it already fits, otherwise the longest prefix plus the
-        ellipsis that fits within ``max_width``.
-    """
-    if font.getlength(text) <= max_width:
-        return text
-    # Largest prefix length whose text + ellipsis still fits (monotonic in length).
-    lo, hi = 0, len(text)
-    while lo < hi:
-        mid = (lo + hi + 1) // 2
-        if font.getlength(text[:mid] + ellipsis) <= max_width:
-            lo = mid
-        else:
-            hi = mid - 1
-    return text[:lo] + ellipsis
-
-
-def _wrap_to_width(text: str, font: ImageFont.FreeTypeFont, max_width: float) -> str:
-    """Word-wrap *text* to fit *max_width*, measuring each word only once.
-
-    Accumulates precomputed word and space widths rather than re-measuring the whole
-    current line for every word (which is quadratic per line).
-
-    Args:
-        text: The text to wrap.
-        font: Font used to measure widths.
-        max_width: Maximum line width in pixels.
-
-    Returns:
-        The text with ``\\n`` inserted at wrap points.
-    """
-    words = text.split()
-    if not words:
-        return ""
-    space_width = font.getlength(" ")
-    lines: list[str] = []
-    current_words: list[str] = []
-    current_width = 0.0
-    for word in words:
-        word_width = font.getlength(word)
-        if not current_words:
-            current_words = [word]
-            current_width = word_width
-        elif current_width + space_width + word_width <= max_width:
-            current_words.append(word)
-            current_width += space_width + word_width
-        else:
-            lines.append(" ".join(current_words))
-            current_words = [word]
-            current_width = word_width
-    if current_words:
-        lines.append(" ".join(current_words))
-    return "\n".join(lines)
 
 
 def get_wrapped_text(text: str, font: ImageFont.ImageFont, line_length: int) -> str:
@@ -311,42 +343,6 @@ def get_wrapped_text(text: str, font: ImageFont.ImageFont, line_length: int) -> 
         else:
             lines.append(word)
     return "\n".join(lines)
-
-
-def parse_colored_text(text: str, default_color: str = "black") -> List[TextSegment]:
-    """Parse text with color markup into text segments.
-
-    Breaks text with color markup like "[red]text[/red]" into segments
-    with associated colors.
-
-    Args:
-        text: Text with color markup
-        default_color: Color applied to text outside of any ``[color]`` markup
-            (i.e. the element-level color).
-
-    Returns:
-        List[TextSegment]: List of text segments with colors
-    """
-
-    segments = []
-    current_pos = 0
-    # Valid color tokens (names + hex) are derived centrally in colors.py,
-    # so new named colors need no change here.
-    pattern = r"\[(" + COLOR_TOKEN_PATTERN + r")\](.*?)\[/\1\]"
-
-    for match in re.finditer(pattern, text, re.DOTALL):
-        # Add any text before the match with default color
-        if match.start() > current_pos:
-            segments.append(TextSegment(text=text[current_pos : match.start()], color=default_color))
-        # Add the matched text with the specified color
-        segments.append(TextSegment(text=match.group(2), color=match.group(1)))
-        current_pos = match.end()
-
-    # Add any remaining text with default color
-    if current_pos < len(text):
-        segments.append(TextSegment(text=text[current_pos:], color=default_color))
-
-    return segments
 
 
 def calculate_segment_positions(

@@ -328,6 +328,8 @@ Single-line text with optional wrapping, truncation, stroke, and inline color ma
 | `stroke_fill`  | no       | `"white"`       | Outline color                                                      |
 | `parse_colors` | no       | `false`         | Enable `[red]text[/red]` inline color markup                       |
 | `y_padding`    | no       | `10`            | Extra space above when auto-stacking                               |
+| `exact_layout` | no       | `false`         | Draw exactly what `measure_text()` reports, see [below](#measuring-text) |
+| `max_lines`    | no       | —               | Keep this many lines, the last ending in `...`; needs `exact_layout` |
 
 ```yaml
 {
@@ -365,6 +367,7 @@ Fixed-line text split by a delimiter, each line placed at a fixed vertical offse
 | `stroke_width` | no       | `0`       | Outline width                               |
 | `stroke_fill`  | no       | `"white"` | Outline color                               |
 | `parse_colors` | no       | `false`   | Inline color markup                         |
+| `exact_layout` | no       | `false`   | See [below](#measuring-text)                |
 
 ```yaml
 {
@@ -379,6 +382,59 @@ Fixed-line text split by a delimiter, each line placed at a fixed vertical offse
 ```
 
 ![multiline example](https://raw.githubusercontent.com/OpenDisplay/odl-renderer/main/docs/screenshots/multiline.png)
+
+---
+
+### Measuring text
+
+`measure_text()` tells a layout engine how much space text needs. Set `exact_layout` on both the
+call and the element, with the same font and text settings, and the result describes the drawn text
+exactly: both use the same line breaks, widths and baselines.
+
+```python
+from odl_renderer import FontManager, generate_image, line_pitch, measure_text
+
+settings = {"max_width": 180, "max_lines": 3, "spacing": 4, "parse_colors": True, "exact_layout": True}
+value = "[red]Today[/red]\nBring the bins out"
+
+font = FontManager().get_font("ppb", 20)
+metrics = measure_text(value, font, **settings)
+
+element = {"type": "text", "value": value, "x": 10, "y": 10, "font": "ppb", "size": 20, **settings}
+```
+
+| `TextMetrics`       | Meaning                                                                        |
+|---------------------|--------------------------------------------------------------------------------|
+| `width`, `height`   | Size of the text block in pixels                                               |
+| `lines`             | The final lines, without color markup                                          |
+| `ascent`, `descent` | Font ascent and descent in pixels                                              |
+| `baseline`          | From the top of the block to the first baseline; each next one is `line_pitch(font, spacing, stroke_width)` lower |
+
+`exact_layout` is off by default because it changes what is drawn:
+
+- Line breaks in `value` stay when `max_width` is set. Without the option they are removed. Each
+  explicit line wraps or truncates by itself, and a line that fits keeps its spacing.
+- A line fits when its drawn width is at most `max_width`. Measuring again with `max_width` set to
+  the measured `width` gives the same lines. `width` exceeds `max_width` only when a word, or the
+  `...` itself, is too wide.
+- Color markup only changes colors. (Changing color inside a ligature such as `fi` can also touch a
+  pixel of that ligature.) Without the option, markup counts towards `max_width`, blank
+  lines disappear and every line hangs from the top of its ink. Plain text hangs from the font's
+  ascender, so the same text can sit several pixels higher with `parse_colors`.
+- `anchor` refers to the measured box and defaults to `"la"`, so changing digits never move the
+  baseline. `a` and `t` mean the top of the box, `m` its middle, `s` the first baseline, and `b` and
+  `d` the bottom.
+- The box includes the stroke on every side, and an element without `y` stacks below the box.
+
+Heights come from the font, not from the ink. Ink can reach a pixel or more outside the box where
+the font does so, for example an accent on a capital letter.
+
+For `multiline`, `y` and the vertical anchor belong to the first line, each line is placed at `x` by
+itself and `align` has no effect. To measure it, remove newlines from the value, replace the delimiter
+with a newline and pass `spacing=offset_y - line_pitch(font, 0, stroke_width)`.
+
+Without `exact_layout`, `measure_text()` returns what it always did. It matches plain text drawn
+with anchor `"la"`, but not colored text, `max_lines` or the ink-based anchors.
 
 ---
 

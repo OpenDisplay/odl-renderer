@@ -1248,7 +1248,8 @@ Renders a coordinate grid over the image. Useful during layout development.
 
 For maintainers. Merging the release PR creates the tag and the GitHub release, but nothing reaches PyPI until somebody
 publishes the files of a tested candidate. Build and approve the candidate **before** merging the release PR, so a
-candidate that fails its tests never becomes a tag.
+candidate that fails its tests never becomes a tag. The tag and the GitHub release therefore appear shortly before the
+files are on PyPI.
 
 ### One-time setup
 
@@ -1257,8 +1258,10 @@ branch by editing the workflow there.
 
 - **GitHub:** create the environment `pypi` with required reviewers, limit its deployments to the branch `main`, and
   preferably do not let administrators bypass the rules.
-- **PyPI:** add a trusted publisher for this repository with the workflow `release.yml` and the environment `pypi`, and
-  remove the existing one that has no environment.
+- **PyPI:** add a trusted publisher for this repository with the workflow `release.yml` and the environment `pypi`. This
+  can be done at any time. Remove the existing publisher without an environment only once `candidate.yml` and the new
+  `release.yml` are on `main`, because the old `release.yml` there publishes without an environment. Remove it before
+  the first release with the new workflows.
 
 ### Each release
 

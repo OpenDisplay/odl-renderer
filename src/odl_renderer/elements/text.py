@@ -23,7 +23,7 @@ from odl_renderer.types import DrawingContext, ElementType, TextSegment
 _LOGGER = logging.getLogger(__name__)
 
 # Characters that coloring one ``exact_layout`` element may repaint, so that a templated value
-# with very many colors delays the caller by a fraction of a second at most, rather than by
+# with very many colors delays the caller by a second or two per element, rather than by
 # minutes. Lines beyond it get a single color.
 _MAX_REPAINTED_CHARACTERS = 100_000
 

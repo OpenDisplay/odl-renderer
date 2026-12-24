@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
+from collections import OrderedDict
 from pathlib import Path, PurePath
 from typing import Dict, Tuple
 
@@ -14,12 +16,18 @@ _LOGGER = logging.getLogger(__name__)
 # Assets directory (bundled fonts)
 _ASSETS_DIR = Path(__file__).parent / "assets"
 
-# Module-level cache of loaded fonts keyed by (resolved_path, size), shared across
-# every FontManager instance. core.generate_image() builds a fresh FontManager per
+# Module-level cache of loaded fonts keyed by (resolved_path, file version, size), shared
+# across every FontManager instance. core.generate_image() builds a fresh FontManager per
 # call, so without this the truetype file would be re-read from disk on every render
 # (blocking I/O on the event loop — several ms per render on an SD card). Mirrors the
-# module-level MDI font cache in elements/icons.py.
-_truetype_cache: dict[Tuple[str, int], ImageFont.FreeTypeFont] = {}
+# module-level MDI font cache in elements/icons.py. The version in the key makes a replaced
+# file load again, even when a thread that was still loading the old one stores it late.
+_FileVersion = Tuple[int, int, int]
+_truetype_cache: OrderedDict[Tuple[str, _FileVersion, int], ImageFont.FreeTypeFont] = OrderedDict()
+_truetype_lock = threading.Lock()
+
+# Every size is a font of its own and takes about 0.2 MB. Fitting text tries many sizes.
+_MAX_LOADED_FONTS = 64
 
 
 def _load_truetype(path: str, size: int) -> ImageFont.FreeTypeFont:
@@ -32,12 +40,23 @@ def _load_truetype(path: str, size: int) -> ImageFont.FreeTypeFont:
     Returns:
         The loaded (and cached) font object.
     """
-    key = (path, size)
-    cached = _truetype_cache.get(key)
-    if cached is None:
-        cached = ImageFont.truetype(path, size)
-        _truetype_cache[key] = cached
-    return cached
+    # Looked up before loading, so a file replaced in between is loaded again next time.
+    stat = os.stat(path)
+    version = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+    key = (path, version, size)
+    with _truetype_lock:
+        cached = _truetype_cache.get(key)
+        if cached is not None:
+            _truetype_cache.move_to_end(key)
+            return cached
+    font = ImageFont.truetype(path, size)
+    with _truetype_lock:
+        for other in [other for other in _truetype_cache if other[0] == path and other[1] != version]:
+            del _truetype_cache[other]
+        font = _truetype_cache.setdefault(key, font)
+        while len(_truetype_cache) > _MAX_LOADED_FONTS:
+            _truetype_cache.popitem(last=False)
+    return font
 
 
 class FontManager:

@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import os
+import shutil
 import tempfile
+import threading
 from pathlib import Path
 
 import pytest
 from PIL import ImageFont
 
+from odl_renderer import fonts
 from odl_renderer.fonts import FontManager
 
 ASSETS_DIR = Path(__file__).parent.parent.parent / "src" / "odl_renderer" / "assets"
@@ -130,3 +134,87 @@ def test_module_font_cache_shared_across_managers():
 def test_module_font_cache_keys_on_size():
     m = FontManager()
     assert m.get_font("ppb", 16) is not m.get_font("ppb", 24)
+
+
+class TestLoadedFonts:
+    """The process-wide cache of loaded fonts behind every FontManager."""
+
+    @pytest.fixture(autouse=True)
+    def empty_cache(self):
+        fonts._truetype_cache.clear()
+
+    @pytest.fixture
+    def install(self, tmp_path):
+        def install(source: str) -> None:
+            partial = tmp_path / "partial"
+            shutil.copyfile(ASSETS_DIR / source, partial)
+            os.replace(partial, tmp_path / "custom.ttf")
+
+        install("ppb.ttf")
+        return install
+
+    def test_managers_share_loaded_fonts(self):
+        assert FontManager().get_font("ppb", 16) is FontManager().get_font("ppb", 16)
+
+    def test_replaced_file_is_loaded_again(self, tmp_path, install):
+        directories = [str(tmp_path)]
+        for size in (16, 20):
+            assert FontManager(directories).get_font("custom", size).getname()[0] == name_of("ppb.ttf")
+        install("rbm.ttf")
+        assert FontManager(directories).get_font("custom", 16).getname()[0] == name_of("rbm.ttf")
+        assert len(fonts._truetype_cache) == 1  # both sizes of the old file are gone
+
+    def test_manager_keeps_the_font_it_already_uses(self, tmp_path, install):
+        manager = FontManager([str(tmp_path)])
+        before = manager.get_font("custom", 16)
+        install("rbm.ttf")
+        assert manager.get_font("custom", 16) is before
+
+    def test_old_font_that_finishes_loading_late_is_not_used(self, tmp_path, install, monkeypatch):
+        """A thread may still be loading the old file when another one loads its replacement."""
+        directories = [str(tmp_path)]
+        truetype = ImageFont.truetype
+
+        def replaced_meanwhile(path, size):
+            old = truetype(path, size)
+            monkeypatch.setattr(ImageFont, "truetype", truetype)
+            install("rbm.ttf")
+            FontManager(directories).get_font("custom", size)
+            return old
+
+        monkeypatch.setattr(ImageFont, "truetype", replaced_meanwhile)
+        FontManager(directories).get_font("custom", 16)
+        assert FontManager(directories).get_font("custom", 16).getname()[0] == name_of("rbm.ttf")
+
+    def test_number_of_loaded_fonts_is_limited(self):
+        first = FontManager().get_font("ppb", 10)
+        for size in range(11, 11 + 2 * fonts._MAX_LOADED_FONTS):
+            FontManager().get_font("ppb", size)
+            assert FontManager().get_font("ppb", 10) is first  # used most recently, so never dropped
+        assert len(fonts._truetype_cache) == fonts._MAX_LOADED_FONTS
+
+    def test_threads_get_the_font_they_ask_for(self, tmp_path, install, monkeypatch):
+        monkeypatch.setattr(fonts, "_MAX_LOADED_FONTS", 4)
+        errors = []
+
+        def load(offset: int) -> None:
+            try:
+                for i in range(300):
+                    size = 10 + (i * offset) % 9
+                    assert FontManager([str(tmp_path)]).get_font("custom", size).size == size
+                    if offset == 1 and i % 20 == 0:
+                        install(("ppb.ttf", "rbm.ttf")[i // 20 % 2])
+            except Exception as err:  # noqa: BLE001
+                errors.append(err)
+
+        threads = [threading.Thread(target=load, args=(offset,)) for offset in (1, 2, 4, 5)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert errors == []
+        assert len(fonts._truetype_cache) <= 4
+
+
+def name_of(asset: str) -> str | None:
+    return ImageFont.truetype(str(ASSETS_DIR / asset), 16).getname()[0]

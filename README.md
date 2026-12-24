@@ -417,16 +417,18 @@ element = {"type": "text", "value": value, "x": 10, "y": 10, "font": "ppb", "siz
 - A line fits when its drawn width is at most `max_width`. `width` exceeds `max_width` only when
   a word, or the `...` itself, is too wide.
 - Measuring again with `max_width` set to the measured `width` gives the same lines, so a layout
-  engine can size a box and draw at its width. The exception is a word wider than `max_width`: at
-  the width of that word, shorter lines around it can join.
+  engine can size a box and draw at its width. There are two exceptions. With a word wider than
+  `max_width`, shorter lines around it can join at the width of that word. And a line cut with `...`
+  inside a long emoji sequence, or in a script whose letters merge, can in rare cases be cut shorter.
 - An empty, invalid, zero or negative `max_lines` means no limit.
 - `\r\n` and `\r` count as a line break and a tab as a space.
 - Color markup never changes line breaks, sizes or the place of the text. Without the option, markup counts towards `max_width`, blank
   lines disappear and every line hangs from the top of its ink. Plain text hangs from the font's
   ascender, so the same text can sit several pixels higher with `parse_colors`.
 - Some colors cannot be placed. A line with right-to-left letters, such as Hebrew or Arabic, and
-  more than one color is drawn in the element's `color`, because the font engine reorders it. So
-  are lines with so many color changes (thousands) that painting them would block the caller.
+  more than one color is drawn in the element's `color`, because the font engine reorders it. The
+  same happens, with a warning in the log, to the remaining lines of a text with too many color
+  changes: several hundred to about a thousand on a large display.
   Changing color inside a ligature such as `fi` can touch a few pixels of that ligature.
 - `anchor` refers to the measured box and defaults to `"la"`, so changing digits never move the
   baseline. `a` and `t` mean the top of the box, `m` its middle, `s` the first baseline, and `b` and

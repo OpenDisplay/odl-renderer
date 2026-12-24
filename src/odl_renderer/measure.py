@@ -25,8 +25,9 @@ from .coordinates import coerce_bool, coerce_number
 from .types import TextSegment
 
 _ELLIPSIS = "..."
-# Adding a letter can make text narrower, as when Arabic letters join. How many letters to look past.
-_NARROWING_REACH = 8
+# Adding a character can make text narrower, as when Arabic letters join or several code points
+# become one emoji. How many characters to look past: a heuristic, the longest case seen was 13.
+_NARROWING_REACH = 16
 _RIGHT_TO_LEFT = frozenset({"R", "AL", "AN", "RLE", "RLO", "RLI"})
 _DRAW = ImageDraw.Draw(Image.new("1", (1, 1)))
 
@@ -110,7 +111,8 @@ def measure_text(
       something that cannot be broken makes ``width`` larger than ``max_width``.
     - Color markup never affects breaks, width or baselines.
     - Measuring again with ``max_width`` set to the measured ``width`` gives the same lines,
-      unless an unbreakable word made ``width`` larger than ``max_width``. Other lines can
+      except in rare scripts or emoji sequences that get much narrower as characters are added, or when
+      an unbreakable word made ``width`` larger than ``max_width``. Other lines can
       then use that extra width.
     - The box includes the stroke on all four sides.
 

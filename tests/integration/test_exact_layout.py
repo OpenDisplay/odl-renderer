@@ -299,6 +299,69 @@ async def test_many_colors_do_not_multiply_the_work(load_font, monkeypatch, elem
     assert characters < 700_000
 
 
+@pytest.fixture
+def painted(monkeypatch):
+    """Collect the texts that Pillow draws."""
+    texts = []
+    getmask2 = ImageFont.FreeTypeFont.getmask2
+
+    def recorded(self, text, *args, **kwargs):
+        texts.append(text)
+        return getmask2(self, text, *args, **kwargs)
+
+    monkeypatch.setattr(ImageFont.FreeTypeFont, "getmask2", recorded)
+    return texts
+
+
+@pytest.mark.parametrize("anchor", ["la", "lm", "ld"])
+async def test_lines_outside_the_canvas_cost_nothing(load_font, painted, anchor):
+    """They are not painted and leave the repaint limit to the visible lines."""
+    font = load_font("ppb", 20)
+    lines = 600
+    colored = "\n".join(["[red]one[/red] [blue]two[/blue] " * 8] * lines)
+    options = {"font": font, "parse_colors": True, "stroke_width": 1, "anchor": anchor}
+    drawn = await draw({**options, "value": colored, "y": {"a": 0, "m": 160, "d": HEIGHT}[anchor[1]]})
+    visible_lines = HEIGHT // line_pitch(font, 5, 1) + 6
+    assert sum(map(len, painted)) < visible_lines * 64 * 20
+    assert {(255, 0, 0), (0, 0, 255)} <= {color for _, color in drawn.getcolors()}
+
+
+@pytest.mark.parametrize("align", ["left", "center", "right"])
+@pytest.mark.parametrize("stroke_width", [0, 4])
+async def test_line_partly_outside_the_canvas_is_still_drawn(load_font, align, stroke_width):
+    """A line shows up exactly as long as its ink reaches the canvas, on every side."""
+    font = load_font("ppb", 20)
+    shared = {"value": "[red]Åj[/red]\ngy", "font": font, "align": align, "stroke_width": stroke_width}
+    shared |= {"stroke_fill": "blue", "parse_colors": True, "exact_layout": True, "type": "text"}
+    size = 100
+    sweep = range(-size, 2 * size, 9)
+    for x, y in [(x, 40) for x in sweep] + [(40, y) for y in sweep]:
+        small, large = [
+            (
+                await generate_image(
+                    width=side,
+                    height=side,
+                    elements=[{**shared, "x": x + shift, "y": y + shift}],
+                    background="white",
+                )
+            ).convert("RGB")
+            for side, shift in ((size, 0), (5 * size, 2 * size))
+        ]
+        assert same(small, large.crop((2 * size, 2 * size, 3 * size, 3 * size)))
+
+
+async def test_losing_colors_is_logged_once(load_font, caplog):
+    font = load_font("ppb", 12)
+    line = "[red]a[/red]b" * 400
+    element = {"value": "\n".join([line] * 3), "font": font, "parse_colors": True, "anchor": "ma", "x": 200}
+    await draw(element)
+    messages = [record.message for record in caplog.records]
+    assert len(messages) == 1 and messages[0].startswith("Text has too many color changes; drew 2 of its 3 lines")
+    caplog.clear()
+    await draw({**element, "value": "[red]a[/red]b"})
+    assert not caplog.records
+
+
 def test_line_limit_stops_the_wrapping(load_font, monkeypatch):
     font = load_font("ppb", 20)
     calls = 0

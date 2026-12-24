@@ -23,7 +23,8 @@ from odl_renderer.types import DrawingContext, ElementType, TextSegment
 _LOGGER = logging.getLogger(__name__)
 
 # Characters that coloring one ``exact_layout`` element may repaint, so that a templated value
-# with thousands of colors cannot block the event loop. Lines beyond it get a single color.
+# with very many colors delays the caller by a fraction of a second at most, rather than by
+# minutes. Lines beyond it get a single color.
 _MAX_REPAINTED_CHARACTERS = 100_000
 
 
@@ -305,10 +306,13 @@ def _draw_block(
             top -= anchor_height
 
     budget = _MAX_REPAINTED_CHARACTERS
+    lines_without_colors = 0
     for index, line in enumerate(block.lines):
         spare = metrics.width - line.width
         line_x = left + block.stroke_width + {"center": spare // 2, "right": spare}.get(align, 0)
         baseline = top + metrics.baseline + index * block.pitch
+        if _is_outside_canvas(line, font, (line_x, baseline), block.stroke_width, ctx.img.size):
+            continue
         if block.stroke_width:
             # Stroke the whole line first, so it cannot cover glyphs of another color.
             draw.text(
@@ -324,6 +328,7 @@ def _draw_block(
         cost = sum(end for end, _ in runs)
         if len(runs) > 1 and cost > budget:
             runs = [(len(line.text), block.default_color)]
+            lines_without_colors += 1
         elif len(runs) > 1:
             budget -= cost
         # Longest first, each repainting the start of the one before. Drawing the colors side by
@@ -331,7 +336,41 @@ def _draw_block(
         # its origin (``j``, ``y``), and the kerning between two colors would be lost.
         for end, color in reversed(runs):
             draw.text((line_x, baseline), line.text[:end], fill=ctx.colors.resolve(color), font=font, anchor="ls")
+    if lines_without_colors:
+        _LOGGER.warning(
+            "Text has too many color changes; drew %d of its %d lines in one color",
+            lines_without_colors,
+            len(block.lines),
+        )
     return top + metrics.height
+
+
+def _is_outside_canvas(
+    line: TextLine,
+    font: ImageFont.FreeTypeFont,
+    origin: tuple[int, int],
+    stroke_width: int,
+    canvas_size: tuple[int, int],
+) -> bool:
+    """Return whether no ink of a line drawn at ``origin``, stroke included, is on the canvas."""
+    x, baseline = origin
+    ascent, descent = font.getmetrics()
+    # Pillow can place ink a little off the box it reports, see the note on ``j`` in _draw_block().
+    slack = ascent + descent
+    near_above = baseline + descent + stroke_width + slack >= 0
+    near_below = baseline - ascent - stroke_width - slack <= canvas_size[1]
+    near_left = x + line.width + slack >= 0
+    near_right = x - stroke_width - slack <= canvas_size[0]
+    if near_above and near_below and near_left and near_right:
+        return False
+    # Stacked accents can reach far outside the font's own height, so ask for the real box.
+    left, top, right, bottom = font.getbbox(line.text, mode="1", stroke_width=stroke_width, anchor="ls")
+    return bool(
+        x + right + slack < 0
+        or x + left - slack > canvas_size[0]
+        or baseline + bottom + slack < 0
+        or baseline + top - slack > canvas_size[1]
+    )
 
 
 def _visible_runs(line: TextLine, font: ImageFont.FreeTypeFont, x: int, canvas_width: int) -> list[tuple[int, str]]:

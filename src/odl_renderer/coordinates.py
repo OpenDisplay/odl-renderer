@@ -1,5 +1,18 @@
 from typing import Any
 
+_FALSY_STRINGS = frozenset({"false", "", "0", "no", "off", "none"})
+
+
+def coerce_bool(value: Any) -> bool:
+    """Coerce a value to a boolean, reading strings such as ``"False"`` or ``"off"`` as false.
+
+    Home Assistant templates render everything to strings, and any non-empty string is
+    normally truthy.
+    """
+    if isinstance(value, str):
+        return value.strip().lower() not in _FALSY_STRINGS
+    return bool(value)
+
 
 def coerce_number(value: Any, default: float = 0.0) -> float:
     """Coerce a scalar numeric value to a number, tolerating string input.

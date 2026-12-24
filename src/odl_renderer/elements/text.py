@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import logging
+from bisect import bisect_left
 from typing import Any, List, Tuple
 
 from PIL import ImageDraw, ImageFont
 
-from odl_renderer.coordinates import coerce_number
+from odl_renderer.coordinates import coerce_bool, coerce_number
 from odl_renderer.measure import (
     TextBlock,
+    TextLine,
     break_text,
     layout_text,
     line_pitch,
@@ -19,6 +21,10 @@ from odl_renderer.registry import element_handler
 from odl_renderer.types import DrawingContext, ElementType, TextSegment
 
 _LOGGER = logging.getLogger(__name__)
+
+# Characters that coloring one ``exact_layout`` element may repaint, so that a templated value
+# with thousands of colors cannot block the event loop. Lines beyond it get a single color.
+_MAX_REPAINTED_CHARACTERS = 100_000
 
 
 @element_handler(ElementType.TEXT, requires=["x", "value"])
@@ -65,14 +71,13 @@ def draw_text(ctx: DrawingContext, element: dict[str, Any]) -> None:
     if max_width is not None:
         max_width = ctx.coords.parse_size(max_width, is_width=True)
 
-    if element.get("exact_layout", False):
-        max_lines = element.get("max_lines")
+    if coerce_bool(element.get("exact_layout", False)):
         block = layout_text(
             text,
             font,
             max_width,
             truncate=bool(element.get("truncate", False)),
-            max_lines=None if max_lines is None else int(coerce_number(max_lines, 1)),
+            max_lines=element.get("max_lines"),
             spacing=int(coerce_number(spacing, 5)),
             stroke_width=stroke_width,
             parse_colors=bool(element.get("parse_colors", False)),
@@ -201,11 +206,13 @@ def draw_multiline(ctx: DrawingContext, element: dict[str, Any]) -> None:
 
     # Split text using delimiter. str()-coerce the value because HA templates may
     # render a non-string (e.g. a number) here.
-    lines = str(element["value"]).replace("\n", "").split(element["delimiter"])
-
-    if element.get("exact_layout", False):
+    value = str(element["value"])
+    if coerce_bool(element.get("exact_layout", False)):
+        # Only the delimiter breaks lines here, so line endings of every kind are dropped.
+        exact_lines = value.replace("\r\n", "").replace("\n", "").split(element["delimiter"])
+        anchor = anchor or "lm"
         block = layout_text(
-            "\n".join(lines),
+            "\n".join(line.replace("\r", "") for line in exact_lines),
             font,
             spacing=offset_y - line_pitch(font, 0, stroke_width),
             stroke_width=stroke_width,
@@ -219,6 +226,7 @@ def draw_multiline(ctx: DrawingContext, element: dict[str, Any]) -> None:
         ctx.pos_y = _draw_block(ctx, draw, block, font, (x, current_y), anchor, line_align, first_height, stroke_fill)
         return
 
+    lines = value.replace("\n", "").split(element["delimiter"])
     max_y = current_y
     for line in lines:
         if element.get("parse_colors", False):
@@ -296,6 +304,7 @@ def _draw_block(
         case "b" | "d":
             top -= anchor_height
 
+    budget = _MAX_REPAINTED_CHARACTERS
     for index, line in enumerate(block.lines):
         spare = metrics.width - line.width
         line_x = left + block.stroke_width + {"center": spare // 2, "right": spare}.get(align, 0)
@@ -311,9 +320,31 @@ def _draw_block(
                 stroke_width=block.stroke_width,
                 stroke_fill=stroke_fill,
             )
-        for text, color in line.colored_prefixes():
-            draw.text((line_x, baseline), text, fill=ctx.colors.resolve(color), font=font, anchor="ls")
+        runs = _visible_runs(line, font, line_x, ctx.img.width)
+        cost = sum(end for end, _ in runs)
+        if len(runs) > 1 and cost > budget:
+            runs = [(len(line.text), block.default_color)]
+        elif len(runs) > 1:
+            budget -= cost
+        # Longest first, each repainting the start of the one before. Drawing the colors side by
+        # side instead would move glyphs: Pillow shifts a text whose first glyph reaches left of
+        # its origin (``j``, ``y``), and the kerning between two colors would be lost.
+        for end, color in reversed(runs):
+            draw.text((line_x, baseline), line.text[:end], fill=ctx.colors.resolve(color), font=font, anchor="ls")
     return top + metrics.height
+
+
+def _visible_runs(line: TextLine, font: ImageFont.FreeTypeFont, x: int, canvas_width: int) -> list[tuple[int, str]]:
+    """Return the color runs of a line drawn at ``x``, without those right of the canvas."""
+    runs = line.runs()
+    # A glyph can reach left of its own origin, but not by more than its height.
+    edge = canvas_width + sum(font.getmetrics())
+
+    def is_visible(run: int) -> bool:
+        return x + font.getlength(line.text[: runs[run - 1][0]], mode="1") < edge
+
+    visible = bisect_left(range(1, len(runs)), True, key=lambda run: not is_visible(run))
+    return runs[: visible + 1]
 
 
 def _line_height(font: ImageFont.FreeTypeFont) -> int:

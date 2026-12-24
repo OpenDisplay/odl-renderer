@@ -8,6 +8,7 @@ import pytest
 from PIL import Image, ImageChops, ImageDraw, ImageFont, features
 
 from odl_renderer import TextMetrics, generate_image, line_pitch, measure_text
+from odl_renderer.measure import _longest_prefix
 
 WIDTH, HEIGHT, X, Y = 420, 320, 20, 30
 LONG = "The quick brown fox jumps over the lazy dog"
@@ -164,6 +165,153 @@ def test_text_fits_in_its_own_measured_width(get_font, value, stroke_width):
     metrics = measure_text(value, font, **options)
     assert measure_text(value, font, metrics.width, **options) == metrics
     assert measure_text(value, font, 170, **options).width <= 170
+
+
+@pytest.mark.parametrize(
+    "options",
+    [{"max_lines": 1}, {"max_lines": 2}, {"max_lines": 3}, {"truncate": True}, {"truncate": True, "max_lines": 1}, {}],
+)
+@pytest.mark.parametrize(
+    "value",
+    [LONG, "  indented text and more\n\n   last lines", "One two\nthree four", "To. T.. VAT. AVAT PA. 11 To."],
+)
+@pytest.mark.parametrize("font_name, size", [("ppb", 20), ("rbm", 27)])
+def test_measured_width_repeats_the_result_at_every_width(get_font, font_name, size, value, options):
+    font = get_font(font_name, size)
+    longest_word = max(measure_text(word, font, exact_layout=True).width for word in value.split())
+    for max_width in range(longest_word, 400, 7):
+        metrics = measure_text(value, font, max_width, exact_layout=True, **options)
+        assert metrics.width <= max_width
+        assert measure_text(value, font, metrics.width, exact_layout=True, **options) == metrics
+
+
+def test_cut_looks_past_a_letter_that_only_fits_once_joined():
+    """Arabic letters get narrower when the next one joins them, so a longer text may fit."""
+    widths = [0, 5, 10, 16, 14, 20, 25]
+    for limit in range(26):
+        kept = _longest_prefix("abcdef", lambda prefix: widths[len(prefix)] <= limit, look_ahead=8)
+        assert kept == max(length for length, width in enumerate(widths) if width <= limit)
+
+
+def test_line_that_ends_at_the_limit_gets_the_ellipsis(load_font):
+    font = load_font("ppb", 20)
+    options = {"max_lines": 1, "exact_layout": True}
+    width = measure_text("One two...", font, exact_layout=True).width
+    assert measure_text("One two\nthree", font, width, **options).lines == ("One two...",)
+    assert measure_text("One two\nthree", font, width - 1, **options).lines == ("One tw...",)
+    assert measure_text("One two", font, width - 1, **options).lines == ("One two",)
+
+
+def test_a_word_wider_than_the_limit_lets_other_lines_rejoin(load_font):
+    font = load_font("ppb", 20)
+    value = "a b c d extraordinarily"
+    metrics = measure_text(value, font, 30, exact_layout=True)
+    assert metrics.lines[-1] == "extraordinarily"
+    assert measure_text(value, font, metrics.width, exact_layout=True).lines == ("a b c d", "extraordinarily")
+
+
+@pytest.mark.parametrize("limit", [None, "", "x", "nan", "inf", 0, -2, "0"])
+async def test_line_limit_that_is_not_a_positive_number_means_no_limit(load_font, limit):
+    font = load_font("ppb", 20)
+    metrics = measure_text("One\nTwo", font, max_lines=limit, exact_layout=True)
+    assert metrics.lines == ("One", "Two")
+    drawn = await draw({"value": "One\nTwo", "font": font, "max_lines": limit})
+    assert same(drawn, expected_picture(metrics, font))
+
+
+async def test_line_limit_may_be_a_string(load_font):
+    font = load_font("ppb", 20)
+    metrics = measure_text("One\nTwo", font, max_lines="1", exact_layout=True)
+    assert metrics.lines == ("One...",)
+    assert same(await draw({"value": "One\nTwo", "font": font, "max_lines": "1"}), expected_picture(metrics, font))
+
+
+@pytest.mark.parametrize("flag, exact", [("false", False), ("Off", False), ("", False), ("true", True), ("1", True)])
+@pytest.mark.parametrize("element", [{"type": "text"}, {"type": "multiline", "delimiter": "|", "offset_y": 30}])
+async def test_exact_layout_reads_string_booleans(load_font, element, flag, exact):
+    font = load_font("ppb", 20)
+    text_options = {**element, "font": font, "value": "[red]ace[/red]|one", "parse_colors": True}
+    drawn = await draw({**text_options, "exact_layout": flag})
+    assert same(drawn, await draw({**text_options, "exact_layout": exact}))
+    assert not same(drawn, await draw({**text_options, "exact_layout": not exact}))
+    lines = measure_text("a\nb", font, 200, exact_layout=flag).lines
+    assert lines == (("a", "b") if exact else ("a b",))
+
+
+async def test_line_endings_and_tabs_are_not_drawn(load_font):
+    font = load_font("ppb", 20)
+    clean = "One\nTwo\nThree four"
+    raw = "One\r\nTwo\rThree\tfour"
+    assert measure_text(raw, font, exact_layout=True) == measure_text(clean, font, exact_layout=True)
+    assert same(await draw({"value": raw, "font": font}), await draw({"value": clean, "font": font}))
+    lines = {"type": "multiline", "delimiter": "\t", "offset_y": 30, "font": font}
+    drawn = await draw({**lines, "value": "One\r\n\tT\rwo"})
+    assert same(drawn, await draw({**lines, "value": "One\tTwo"}))
+
+
+async def test_multiline_without_an_anchor_uses_the_default(load_font):
+    lines = {"type": "multiline", "delimiter": "|", "offset_y": 30, "font": load_font("ppb", 20), "value": "One|Two"}
+    assert same(await draw({**lines, "anchor": None}), await draw(lines))
+
+
+@pytest.mark.parametrize("element", [{"type": "text"}, {"type": "multiline", "delimiter": "|", "offset_y": 30}])
+@pytest.mark.parametrize(
+    "marked, color",
+    [
+        ("[red]שלום[/red] עולם", "blue"),
+        ("Temp [red]שלום[/red] 5", "blue"),
+        ("[red]سلام[/red] عالم", "blue"),
+        ("[red]שלום עולם[/red]", "red"),
+        (" [red]שלום[/red] [red]עולם[/red]", "red"),
+    ],
+)
+async def test_right_to_left_line_is_drawn_whole_in_one_color(get_font, element, marked, color):
+    """The font engine reorders such a line, so its colors cannot be placed."""
+    font = get_font("ppb", 20)
+    plain = marked.replace("[red]", "").replace("[/red]", "")
+    assert measure_text(marked, font, parse_colors=True, exact_layout=True) == measure_text(
+        plain, font, exact_layout=True
+    )
+    colored = await draw({**element, "value": marked, "font": font, "color": "blue", "parse_colors": True})
+    assert same(colored, await draw({**element, "value": plain, "font": font, "color": color}))
+
+
+@pytest.mark.parametrize("anchor", ["la", "ma", "ra"])
+@pytest.mark.parametrize("element", [{"type": "text"}, {"type": "multiline", "delimiter": "|", "offset_y": 30}])
+async def test_many_colors_do_not_multiply_the_work(load_font, monkeypatch, element, anchor):
+    """Count the characters given to Pillow instead of the time."""
+    font = load_font("ppb", 20)
+    value = "[red]some text[/red] and more" * 1000
+    characters = 0
+
+    def counted(method):
+        def call(self, text, *args, **kwargs):
+            nonlocal characters
+            characters += len(text)
+            return method(self, text, *args, **kwargs)
+
+        return call
+
+    for name in ("getlength", "getbbox", "getmask2"):
+        monkeypatch.setattr(ImageFont.FreeTypeFont, name, counted(getattr(ImageFont.FreeTypeFont, name)))
+    drawn = await draw({**element, "value": value, "font": font, "anchor": anchor, "parse_colors": True})
+    assert ink_box(drawn) is not None
+    assert characters < 700_000
+
+
+def test_line_limit_stops_the_wrapping(load_font, monkeypatch):
+    font = load_font("ppb", 20)
+    calls = 0
+    getbbox = ImageFont.FreeTypeFont.getbbox
+
+    def counted(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return getbbox(*args, **kwargs)
+
+    monkeypatch.setattr(ImageFont.FreeTypeFont, "getbbox", counted)
+    assert len(measure_text("word " * 5000, font, 200, max_lines=2, exact_layout=True).lines) == 2
+    assert calls < 100
 
 
 def test_width_shows_a_word_that_cannot_fit(load_font):

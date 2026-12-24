@@ -11,17 +11,23 @@ output, which ``measure_text()`` describes for uncolored text drawn with anchor 
 
 from __future__ import annotations
 
+import math
 import re
-from collections.abc import Callable
+import unicodedata
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from itertools import groupby
 
 from PIL import Image, ImageDraw, ImageFont
 
 from .colors import COLOR_TOKEN_PATTERN
+from .coordinates import coerce_bool, coerce_number
 from .types import TextSegment
 
 _ELLIPSIS = "..."
+# Adding a letter can make text narrower, as when Arabic letters join. How many letters to look past.
+_NARROWING_REACH = 8
+_RIGHT_TO_LEFT = frozenset({"R", "AL", "AN", "RLE", "RLO", "RLI"})
 _DRAW = ImageDraw.Draw(Image.new("1", (1, 1)))
 
 
@@ -92,7 +98,8 @@ def measure_text(
 
     Heights come from font metrics (ascent + descent), not from glyph ink, so two
     blocks with the same line count always have the same height. Ink can reach slightly
-    outside the box where the font does so, for example an accent on a capital letter.
+    outside the box where the font does so, for example an accent on a capital letter or
+    the tail of a leading ``j`` in an italic font, left of the box.
 
     Pass ``exact_layout=True`` together with ``exact_layout: true`` on the element, and the
     same settings on both, to get the drawn result exactly. Compared with the default:
@@ -102,6 +109,9 @@ def measure_text(
     - A line fits when its drawn width, stroke included, is at most ``max_width``. Only
       something that cannot be broken makes ``width`` larger than ``max_width``.
     - Color markup never affects breaks, width or baselines.
+    - Measuring again with ``max_width`` set to the measured ``width`` gives the same lines,
+      unless an unbreakable word made ``width`` larger than ``max_width``. Other lines can
+      then use that extra width.
     - The box includes the stroke on all four sides.
 
     Args:
@@ -109,7 +119,8 @@ def measure_text(
         font: Font used to draw the text.
         max_width: Optional maximum line width in pixels.
         truncate: Truncate to a single line instead of wrapping.
-        max_lines: Optional maximum number of lines (minimum 1).
+        max_lines: Optional maximum number of lines (minimum 1). With ``exact_layout``,
+            anything that is not a number of at least 1 means no limit.
         spacing: Extra pixels between lines.
         stroke_width: Stroke width in pixels.
         parse_colors: Strip ``[color]...[/color]`` markup before measuring.
@@ -118,7 +129,7 @@ def measure_text(
     Returns:
         The measured size and the final lines.
     """
-    if exact_layout:
+    if coerce_bool(exact_layout):
         return layout_text(
             value,
             font,
@@ -164,20 +175,14 @@ class TextLine:
     colors: tuple[str, ...]
     width: int
 
-    def colored_prefixes(self) -> list[tuple[str, str]]:
-        """Return ``(text, color)`` pairs that color the line when drawn in order at one position.
-
-        Each pair is the line up to the end of a color, longest first, so a later pair repaints
-        the start of an earlier one. Drawing the colors side by side instead would move glyphs:
-        Pillow shifts a text whose first glyph reaches left of its origin (``j``, ``y``) by a
-        pixel, and it loses the kerning between two colors.
-        """
-        prefixes: list[tuple[str, str]] = []
+    def runs(self) -> list[tuple[int, str]]:
+        """Return ``(end, color)`` for each stretch of one color, from left to right."""
+        runs: list[tuple[int, str]] = []
         end = 0
         for color, group in groupby(self.colors):
             end += len(list(group))
-            prefixes.append((self.text[:end], color))
-        return prefixes[::-1]
+            runs.append((end, color))
+        return runs
 
 
 @dataclass(frozen=True)
@@ -188,6 +193,7 @@ class TextBlock:
     lines: tuple[TextLine, ...]
     pitch: int
     stroke_width: int
+    default_color: str
 
 
 def layout_text(
@@ -203,7 +209,8 @@ def layout_text(
     default_color: str = "black",
 ) -> TextBlock:
     """Lay out a text block for ``exact_layout``. See ``measure_text()`` for the arguments."""
-    text = str(value)
+    # Fonts have no glyph for these, so they would draw as boxes.
+    text = str(value).replace("\r\n", "\n").replace("\r", "\n").replace("\t", " ")
     segments = parse_colored_text(text, default_color) if parse_colors else [TextSegment(text, default_color)]
     text = "".join(segment.text for segment in segments)
     colors = [segment.color for segment in segments for _ in segment.text]
@@ -218,35 +225,18 @@ def layout_text(
         return max_width is None or drawn_width(line) <= max_width
 
     # Lines are slices of the text, so every character keeps its color.
-    slices: list[tuple[int, int]] = []
-    shortened: set[int] = set()
-    start = 0
-    for explicit_line in text.split("\n"):
-        end = start + len(explicit_line)
-        if fits(explicit_line):
-            slices.append((start, end))
-        elif truncate:
-            shortened.add(len(slices))
-            slices.append((start, end))
-        else:
-            slices.extend(_wrap_slices(text, start, end, fits))
-        start = end + 1
-
-    line_limit = len(slices) if max_lines is None else max(max_lines, 1)
-    if len(slices) > line_limit:
-        slices = slices[:line_limit]
-        shortened.add(line_limit - 1)
+    slices, shortened = _break_into_slices(text, fits, truncate=truncate, line_limit=_line_limit(max_lines))
 
     lines = []
     for index, (start, end) in enumerate(slices):
         line = text[start:end]
         line_colors = colors[start:end]
         if index in shortened:
-            kept = _longest_prefix(line, lambda prefix: fits(prefix + _ELLIPSIS))
+            kept = _longest_prefix(line, lambda prefix: fits(prefix + _ELLIPSIS), look_ahead=_NARROWING_REACH)
             ellipsis_color = (line_colors[:kept] or line_colors or [default_color])[-1 if kept else 0]
             line = line[:kept] + _ELLIPSIS
             line_colors = line_colors[:kept] + [ellipsis_color] * len(_ELLIPSIS)
-        lines.append(TextLine(line, tuple(line_colors), drawn_width(line)))
+        lines.append(TextLine(line, _drawable_colors(line, line_colors, default_color), drawn_width(line)))
 
     ascent, descent = font.getmetrics()
     pitch = line_pitch(font, spacing, stroke_width)
@@ -258,25 +248,92 @@ def layout_text(
         descent=descent,
         baseline=ascent + stroke_width,
     )
-    return TextBlock(metrics, tuple(lines), pitch, stroke_width)
+    return TextBlock(metrics, tuple(lines), pitch, stroke_width, default_color)
 
 
-def _wrap_slices(text: str, start: int, end: int, fits: Callable[[str], bool]) -> list[tuple[int, int]]:
-    """Word-wrap ``text[start:end]`` into slices. A word that does not fit gets its own line."""
+def _line_limit(max_lines: object) -> int | None:
+    """Return the line limit, or None for an empty, invalid or non-positive one.
+
+    A template without a value must not hide text.
+    """
+    limit = coerce_number(max_lines, 0)
+    return int(limit) if math.isfinite(limit) and limit >= 1 else None
+
+
+def _drawable_colors(line: str, colors: list[str], default_color: str) -> tuple[str, ...]:
+    """Return the colors to draw a line in, falling back to one color for right-to-left text.
+
+    The font engine reorders right-to-left text, so where one of its colors starts is unknown.
+    """
+    visible = {color for character, color in zip(line, colors) if not character.isspace()}
+    if len(visible) == 1:
+        return tuple(visible) * len(line)
+    if visible and any(unicodedata.bidirectional(character) in _RIGHT_TO_LEFT for character in line):
+        return (default_color,) * len(line)
+    return tuple(colors)
+
+
+def _break_into_slices(
+    text: str, fits: Callable[[str], bool], *, truncate: bool, line_limit: int | None
+) -> tuple[list[tuple[int, int]], set[int]]:
+    """Break text into slices, one for each line.
+
+    Returns:
+        The slices, and the indexes of those that must be cut to fit with an ellipsis.
+    """
     slices: list[tuple[int, int]] = []
+    shortened: set[int] = set()
+    start = 0
+    for explicit_line in text.split("\n"):
+        end = start + len(explicit_line)
+        new_slices: Iterable[tuple[int, int]] = [(start, end)]
+        if not fits(explicit_line):
+            if truncate:
+                shortened.add(len(slices))
+            else:
+                new_slices = _wrap_slices(text, start, end, fits)
+        for new_slice in new_slices:
+            if len(slices) == line_limit:
+                slices[-1] = _rest_of_explicit_line(text, slices[-1][0])
+                return slices, {index for index in shortened if index < line_limit} | {line_limit - 1}
+            slices.append(new_slice)
+        start = end + 1
+    return slices, shortened
+
+
+def _rest_of_explicit_line(text: str, start: int) -> tuple[int, int]:
+    """Return the slice that the last allowed line is cut from.
+
+    Cutting the whole rest, not only the words wrapped onto the line, gives the same result at
+    every width between that of the cut line and the original limit. For the same reason, the
+    first line of an explicit line gets back the indentation that wrapping drops.
+    """
+    line_start = text.rfind("\n", 0, start) + 1
+    line_end = text.find("\n", start)
+    if text[line_start:start].isspace():
+        start = line_start
+    return start, len(text) if line_end == -1 else line_end
+
+
+def _wrap_slices(text: str, start: int, end: int, fits: Callable[[str], bool]) -> Iterator[tuple[int, int]]:
+    """Word-wrap ``text[start:end]`` into slices. A word that does not fit gets its own line."""
+    line_start = line_end = start
     for word in re.compile(r"\S+").finditer(text, start, end):
-        if slices and fits(text[slices[-1][0] : word.end()]):
-            slices[-1] = (slices[-1][0], word.end())
-        else:
-            slices.append(word.span())
-    return slices or [(start, start)]
+        if line_end > start and fits(text[line_start : word.end()]):
+            line_end = word.end()
+            continue
+        if line_end > start:
+            yield line_start, line_end
+        line_start, line_end = word.span()
+    yield line_start, line_end
 
 
-def _longest_prefix(text: str, fits: Callable[[str], bool]) -> int:
+def _longest_prefix(text: str, fits: Callable[[str], bool], look_ahead: int = 0) -> int:
     """Return the length of the longest prefix that fits, or 0 if none does.
 
     Binary-searches the cut point, because measuring every prefix of a long templated
-    string could take seconds on the event loop.
+    string could take seconds on the event loop. ``look_ahead`` is how many longer prefixes to
+    try after the first one that does not fit.
     """
     low, high = 0, len(text)
     while low < high:
@@ -285,6 +342,9 @@ def _longest_prefix(text: str, fits: Callable[[str], bool]) -> int:
             low = middle
         else:
             high = middle - 1
+    for length in range(min(low + look_ahead, len(text)), low, -1):
+        if fits(text[:length]):
+            return length
     return low
 
 

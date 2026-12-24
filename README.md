@@ -414,23 +414,32 @@ element = {"type": "text", "value": value, "x": 10, "y": 10, "font": "ppb", "siz
 
 - Line breaks in `value` stay when `max_width` is set. Without the option they are removed. Each
   explicit line wraps or truncates by itself, and a line that fits keeps its spacing.
-- A line fits when its drawn width is at most `max_width`. Measuring again with `max_width` set to
-  the measured `width` gives the same lines. `width` exceeds `max_width` only when a word, or the
-  `...` itself, is too wide.
-- Color markup only changes colors. (Changing color inside a ligature such as `fi` can also touch a
-  pixel of that ligature.) Without the option, markup counts towards `max_width`, blank
+- A line fits when its drawn width is at most `max_width`. `width` exceeds `max_width` only when
+  a word, or the `...` itself, is too wide.
+- Measuring again with `max_width` set to the measured `width` gives the same lines, so a layout
+  engine can size a box and draw at its width. The exception is a word wider than `max_width`: at
+  the width of that word, shorter lines around it can join.
+- An empty, invalid, zero or negative `max_lines` means no limit.
+- `\r\n` and `\r` count as a line break and a tab as a space.
+- Color markup never changes line breaks, sizes or the place of the text. Without the option, markup counts towards `max_width`, blank
   lines disappear and every line hangs from the top of its ink. Plain text hangs from the font's
   ascender, so the same text can sit several pixels higher with `parse_colors`.
+- Some colors cannot be placed. A line with right-to-left letters, such as Hebrew or Arabic, and
+  more than one color is drawn in the element's `color`, because the font engine reorders it. So
+  are lines with so many color changes (thousands) that painting them would block the caller.
+  Changing color inside a ligature such as `fi` can touch a few pixels of that ligature.
 - `anchor` refers to the measured box and defaults to `"la"`, so changing digits never move the
   baseline. `a` and `t` mean the top of the box, `m` its middle, `s` the first baseline, and `b` and
   `d` the bottom.
 - The box includes the stroke on every side, and an element without `y` stacks below the box.
 
-Heights come from the font, not from the ink. Ink can reach a pixel or more outside the box where
-the font does so, for example an accent on a capital letter.
+Heights come from the font, not from the ink. Ink can reach outside the box where the font does
+so: an accent on a capital letter goes above it by a pixel or so, and the tail of a leading `j` goes
+left of it, by several pixels in a large italic font. Leave some room at the edge of the display.
 
 For `multiline`, `y` and the vertical anchor belong to the first line, each line is placed at `x` by
-itself and `align` has no effect. To measure it, remove newlines from the value, replace the delimiter
+itself and `align` has no effect. Only the delimiter breaks lines: newlines in the value are removed,
+even when the delimiter is `"\n"`. Use `text` in automatic layouts. To measure it, remove newlines from the value, replace the delimiter
 with a newline and pass `spacing=offset_y - line_pitch(font, 0, stroke_width)`.
 
 Without `exact_layout`, `measure_text()` returns what it always did. It matches plain text drawn

@@ -9,7 +9,7 @@ import aiohttp
 from PIL import Image
 
 from .colors import ColorResolver
-from .coordinates import CoordinateParser
+from .coordinates import CoordinateParser, coerce_bool
 
 # Import handler modules to trigger decorator registration
 from .elements import debug, icons, media, shapes, text, visualizations  # noqa: F401
@@ -252,9 +252,6 @@ def _render_transformed(ctx: DrawingContext, handler: Any, element: dict[str, An
         base.alpha_composite(transformed, offset)
 
 
-_FALSY_VISIBLE_STRINGS = frozenset({"false", "", "0", "no", "off", "none"})
-
-
 def _coerce_visible(value: Any) -> bool:
     """Coerce a `visible` field value to a boolean.
 
@@ -269,13 +266,7 @@ def _coerce_visible(value: Any) -> bool:
     Returns:
         bool: True if the element should be shown, False if hidden.
     """
-    if isinstance(value, str):
-        return value.strip().lower() not in _FALSY_VISIBLE_STRINGS
-    if value is None:
-        return False
-    if isinstance(value, bool):
-        return value
-    return bool(value)
+    return coerce_bool(value)
 
 
 def should_show_element(element: dict[str, Any]) -> bool:

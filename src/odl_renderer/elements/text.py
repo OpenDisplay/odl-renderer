@@ -222,9 +222,19 @@ def draw_multiline(ctx: DrawingContext, element: dict[str, Any]) -> None:
         )
         # Every line hangs on ``x`` by itself and ``y`` belongs to the first line, as in legacy
         # plain drawing, so ``align`` has no effect.
-        line_align = {"m": "center", "r": "right"}.get(anchor[:1], "left")
         first_height = block.metrics.height - (len(block.lines) - 1) * offset_y
-        ctx.pos_y = _draw_block(ctx, draw, block, font, (x, current_y), anchor, line_align, first_height, stroke_fill)
+        ctx.pos_y = _draw_block(
+            ctx,
+            draw,
+            block,
+            font,
+            (x, current_y),
+            anchor,
+            "left",
+            first_height,
+            stroke_fill,
+            anchor_lines=True,
+        )
         return
 
     lines = value.replace("\n", "").split(element["delimiter"])
@@ -271,6 +281,8 @@ def _draw_block(
     align: str,
     anchor_height: int,
     stroke_fill: Any,
+    *,
+    anchor_lines: bool = False,
 ) -> int:
     """Draw a block laid out by ``layout_text()`` and return the y just below it.
 
@@ -288,6 +300,7 @@ def _draw_block(
         align: ``left``, ``center`` or ``right``: places narrower lines inside the block.
         anchor_height: Height that a middle or bottom anchor refers to.
         stroke_fill: Resolved color of the stroke.
+        anchor_lines: Anchor each line independently on x for ``multiline``.
     """
     metrics = block.metrics
     if len(anchor) != 2 or anchor[0] not in "lmr" or anchor[1] not in "atmsbd":
@@ -295,7 +308,6 @@ def _draw_block(
     if align not in ("left", "center", "right"):
         _LOGGER.warning("Unknown alignment '%s', defaulting to left", align)
 
-    left = position[0] - {"l": 0, "m": metrics.width // 2, "r": metrics.width}[anchor[0]]
     top = position[1]
     match anchor[1]:
         case "m":
@@ -308,7 +320,10 @@ def _draw_block(
     budget = _MAX_REPAINTED_CHARACTERS
     lines_without_colors = 0
     for index, line in enumerate(block.lines):
-        spare = metrics.width - line.width
+        # Round once when centering each line independently of its neighbors.
+        width = line.width if anchor_lines else metrics.width
+        left = position[0] - {"l": 0, "m": width // 2, "r": width}[anchor[0]]
+        spare = width - line.width
         line_x = left + block.stroke_width + {"center": spare // 2, "right": spare}.get(align, 0)
         baseline = top + metrics.baseline + index * block.pitch
         if _is_outside_canvas(line, font, (line_x, baseline), block.stroke_width, ctx.img.size):

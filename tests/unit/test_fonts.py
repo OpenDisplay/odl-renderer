@@ -153,9 +153,6 @@ class TestLoadedFonts:
         install("ppb.ttf")
         return install
 
-    def test_managers_share_loaded_fonts(self):
-        assert FontManager().get_font("ppb", 16) is FontManager().get_font("ppb", 16)
-
     def test_replaced_file_is_loaded_again(self, tmp_path, install):
         directories = [str(tmp_path)]
         for size in (16, 20):

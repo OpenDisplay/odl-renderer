@@ -469,6 +469,13 @@ async def test_multiline_measures_and_draws_with_and_without_markup(load_font, a
     assert ink_top >= top
     assert right - left <= metrics.width
 
+    if anchor == "mm":
+        # A wider second line must leave the first line centered on the same pixel.
+        alone = await draw({**shared, "value": "Hi?"})
+        together = await draw({**shared, "value": "Hi?|WWWW"})
+        first_line = (0, top, WIDTH, top + first_height)
+        assert same(alone.crop(first_line), together.crop(first_line))
+
 
 async def test_without_the_option_output_is_unchanged(load_font):
     """Breaks are still dropped with a width and ``max_lines`` is still ignored."""

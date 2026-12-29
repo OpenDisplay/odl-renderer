@@ -11,7 +11,7 @@ import pytest
 from PIL import Image, ImageCms
 
 from odl_renderer import generate_image
-from tests.icc_profiles import adobe_rgb_profile, adobe_rgb_to_srgb
+from tests.icc_profiles import adobe_rgb_profile, adobe_rgb_to_srgb, gray_profile
 
 RAW_COLOUR = (64, 200, 96)
 CONVERTED_COLOUR = adobe_rgb_to_srgb(RAW_COLOUR)
@@ -73,6 +73,21 @@ class TestWideGamutSource:
         clear = await _render(_png(adobe_rgb_profile(), colour=(*RAW_COLOUR, 0)))
         _assert_close(opaque.getpixel((5, 5)), CONVERTED_COLOUR)
         assert clear.getpixel((5, 5))[:3] == (255, 255, 255)
+
+    async def test_rgb_colour_key_transparency_is_preserved(self):
+        """A PNG tRNS colour key must still let the background show through."""
+        buf = io.BytesIO()
+        Image.new("RGB", (20, 20), RAW_COLOUR).save(
+            buf, format="PNG", icc_profile=adobe_rgb_profile(), transparency=RAW_COLOUR
+        )
+        image = await _render(buf.getvalue())
+        assert image.getpixel((5, 5))[:3] == (255, 255, 255)
+
+    async def test_gray_colour_key_transparency_is_preserved(self):
+        buf = io.BytesIO()
+        Image.new("L", (20, 20), 64).save(buf, format="PNG", icc_profile=gray_profile(gamma=1.0), transparency=64)
+        image = await _render(buf.getvalue())
+        assert image.getpixel((5, 5))[:3] == (255, 255, 255)
 
     async def test_caller_owned_image_is_not_modified(self):
         source = _as_pil_image(_png(adobe_rgb_profile()))

@@ -177,6 +177,10 @@ def _apply_profile(img: Image.Image, source_profile: ImageCms.ImageCmsProfile) -
         assert converted is not None  # only None when converting in place
         return converted
 
+    if "transparency" in img.info and img.mode in ("L", "RGB"):
+        # A colour key (PNG tRNS) does not survive the transform, so turn it into alpha first.
+        img = img.convert("LA" if img.mode == "L" else "RGBA")
+
     if img.mode == "LA":
         # The transform does not carry alpha across for this mode, so restore it afterwards.
         converted = transform(img.getchannel("L"), "RGB")

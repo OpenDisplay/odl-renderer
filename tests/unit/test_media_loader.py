@@ -116,6 +116,29 @@ class TestConvertToSrgb:
         assert converted.mode == "RGBA"
         assert converted.getpixel((0, 0))[3] == 0
 
+    def test_rgb_image_keeps_colour_key_transparency(self):
+        image = Image.new("RGB", (2, 1), (64, 200, 96))
+        image.putpixel((1, 0), (10, 20, 30))
+        image.info["transparency"] = (64, 200, 96)
+        image.info["icc_profile"] = adobe_rgb_profile()
+        converted = convert_to_srgb(image)
+        assert converted.mode == "RGBA"
+        assert converted.getpixel((0, 0))[3] == 0
+        assert converted.getpixel((1, 0))[3] == 255
+        assert converted.getpixel((1, 0))[:3] != (10, 20, 30)
+
+    def test_gray_image_keeps_colour_key_transparency(self):
+        image = Image.new("L", (2, 1), 64)
+        image.putpixel((1, 0), 128)
+        image.info["transparency"] = 64
+        image.info["icc_profile"] = gray_profile(gamma=1.0)
+        converted = convert_to_srgb(image).convert("RGBA")
+        assert converted.getpixel((0, 0))[3] == 0
+        red, _, _, alpha = converted.getpixel((1, 0))
+        # Linear 0.5 encodes to about 188 in sRGB.
+        assert abs(red - 188) <= 2
+        assert alpha == 255
+
     def test_gray_image_with_gray_profile_is_converted(self):
         image = Image.new("L", (2, 2), 128)
         image.info["icc_profile"] = gray_profile(gamma=1.0)

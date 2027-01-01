@@ -222,6 +222,73 @@ class TestPlotElement:
         )
         assert isinstance(image, Image.Image)
 
+    @pytest.mark.parametrize(
+        "line_style, final_unknown",
+        [("step", False), ("step", True), ("linear", False)],
+    )
+    async def test_plot_step_holds_states_without_bridging_unknown(self, line_style, final_unknown):
+        """Inspect actual rendered pixels, using the requested time window, not wall-clock fixtures."""
+        states = [(0, "2"), (3, "unknown"), (8, "3"), (11, "1"), (14, "3"), (15, "2")]
+        if final_unknown:
+            states.append((18, "unavailable"))
+
+        class RelativeDataProvider:
+            async def get_history(self, entity_ids, start, end):
+                assert end - start == timedelta(hours=24)
+                return {
+                    "sensor.example": [
+                        {"state": value, "last_changed": (start + timedelta(hours=hour)).isoformat()}
+                        for hour, value in states
+                    ]
+                }
+
+        # Ten pixels per hour, and the fixed y-range maps values 1, 2, 3 to rows 75, 50, 25.
+        image = await generate_image(
+            width=241,
+            height=101,
+            elements=[
+                {
+                    "type": "plot",
+                    "duration": 24 * 60 * 60,
+                    "low": 0,
+                    "high": 4,
+                    "data": [
+                        {
+                            "entity": "sensor.example",
+                            "color": "red",
+                            "width": 1,
+                            "smooth": False,
+                            "line_style": line_style,
+                            "span_gaps": False,
+                        }
+                    ],
+                }
+            ],
+            data_provider=RelativeDataProvider(),
+        )
+        rgb = image.convert("RGB")
+        red, white = (255, 0, 0), (255, 255, 255)
+
+        # A real gap remains empty throughout its height.
+        for x in (40, 70):
+            assert all(rgb.getpixel((x, y)) == white for y in range(rgb.height))
+        assert rgb.getpixel((80, 25)) == red
+        assert rgb.getpixel((150, 50)) == red
+
+        if line_style == "step":
+            assert rgb.getpixel((10, 50)) == red
+            assert rgb.getpixel((29, 50)) == red
+            assert rgb.getpixel((90, 25)) == red
+            assert rgb.getpixel((175, 50)) == red
+            if final_unknown:
+                assert all(rgb.getpixel((x, y)) == white for x in (190, 240) for y in range(rgb.height))
+            else:
+                assert rgb.getpixel((240, 50)) == red
+        else:
+            # Linear lines still neither show a lone point nor extend beyond the final sample.
+            for x in (10, 175, 240):
+                assert all(rgb.getpixel((x, y)) == white for y in range(rgb.height))
+
     async def test_plot_multiple_entities(self):
         """Multiple entities on one plot render without error."""
         humid_states = make_states(24, [float(50 + i % 10) for i in range(24)])

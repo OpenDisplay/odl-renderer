@@ -206,12 +206,26 @@ def _smooth_segment(
     return smooth_coords
 
 
+def _plot_timestamp(value: str) -> datetime:
+    timestamp = datetime.fromisoformat(value)
+    # Normalize naive timestamps to UTC for comparisons with the plot range.
+    return timestamp.replace(tzinfo=timezone.utc) if timestamp.tzinfo is None else timestamp
+
+
+@dataclass(frozen=True)
+class _PlotSegment:
+    points: list[tuple[datetime, float]]
+    hold_until: datetime | None = None
+
+
 def _process_entity_segments(
     plot: dict[str, Any],
     states: list[dict[str, Any]],
     min_v: float | None,
     max_v: float | None,
-) -> tuple[list[list[tuple[datetime, float]]], float | None, float | None]:
+    *,
+    plot_end: datetime | None = None,
+) -> tuple[list[_PlotSegment], float | None, float | None]:
     """Convert raw entity states into contiguous time-series segments.
 
     Splits the state history into segments, breaking on gaps or invalid
@@ -224,27 +238,39 @@ def _process_entity_segments(
         states: Raw state records from the data provider.
         min_v: Running minimum seen so far across all entities (``None`` if none yet).
         max_v: Running maximum seen so far across all entities (``None`` if none yet).
+        plot_end: End of the requested history window.
 
     Returns:
-        ``(segments, updated_min_v, updated_max_v)`` where *segments* is a list
-        of contiguous ``(timestamp, value)`` lists (may be empty if all states
-        were invalid).
+        ``(segments, updated_min_v, updated_max_v)`` where *segments* contains
+        contiguous samples and optional step-line endpoints.
     """
-    segments: list[list[tuple[datetime, float]]] = []
+    segments: list[_PlotSegment] = []
     current_segment: list[tuple[datetime, float]] = []
     span_gaps = plot.get("span_gaps", False)
     value_scale = plot.get("value_scale", 1.0)
     prev_timestamp: datetime | None = None
     prev_was_valid = True
+    extend_steps = plot.get("line_style", "linear") == "step" and span_gaps is False and plot_end is not None
+
+    def finish_segment(hold_until: datetime | None = None) -> None:
+        nonlocal current_segment
+        endpoint = min(hold_until, plot_end) if hold_until is not None and plot_end is not None else None
+        if endpoint is not None and endpoint <= current_segment[-1][0]:
+            endpoint = None
+        segments.append(_PlotSegment(current_segment, endpoint))
+        current_segment = []
 
     for state in states:
+        timestamp = None
         try:
-            value = float(state["state"]) * value_scale
-            timestamp = datetime.fromisoformat(state["last_changed"])
-            # Normalize naive timestamps to UTC so they can be subtracted from the
-            # timezone-aware plot range without raising TypeError.
-            if timestamp.tzinfo is None:
-                timestamp = timestamp.replace(tzinfo=timezone.utc)
+            if extend_steps:
+                # A missing/invalid value can still mark the end of a held state.
+                timestamp = _plot_timestamp(state.get("last_changed", ""))
+            value = float(state.get("state", "") if extend_steps else state["state"]) * value_scale
+            if extend_steps and not math.isfinite(value):
+                raise ValueError("non-finite value")
+            if timestamp is None:
+                timestamp = _plot_timestamp(state["last_changed"])
 
             should_break = False
             if isinstance(span_gaps, (int, float)) and span_gaps is not True and span_gaps is not False:
@@ -254,8 +280,7 @@ def _process_entity_segments(
                 should_break = True
 
             if should_break and current_segment:
-                segments.append(current_segment)
-                current_segment = []
+                finish_segment()
 
             current_segment.append((timestamp, value))
             prev_timestamp = timestamp
@@ -263,17 +288,16 @@ def _process_entity_segments(
 
         except (ValueError, TypeError):
             if span_gaps is False and current_segment:
-                segments.append(current_segment)
-                current_segment = []
+                finish_segment(timestamp if extend_steps else None)
             prev_was_valid = False
 
     if current_segment:
-        segments.append(current_segment)
+        finish_segment(plot_end if extend_steps else None)
 
     if not segments:
         return segments, min_v, max_v
 
-    all_values = [p[1] for segment in segments for p in segment]
+    all_values = [p[1] for segment in segments for p in segment.points]
     min_v = min(all_values) if min_v is None else min(min_v, min(all_values))
     max_v = max(all_values) if max_v is None else max(max_v, max(all_values))
 
@@ -568,7 +592,7 @@ def _paint_area_under_line(
 def _render_series(
     draw: ImageDraw.ImageDraw,
     ctx: DrawingContext,
-    raw_data: list[tuple[list[list[tuple[datetime, float]]], dict[str, Any]]],
+    raw_data: list[tuple[list[_PlotSegment], dict[str, Any]]],
     start: datetime,
     duration: timedelta,
     diag: SimpleNamespace,
@@ -585,13 +609,17 @@ def _render_series(
         all_screen_points: list[tuple[int, int]] = []
         for segment_data in plot_segments:
             points: list[tuple[int, int]] = []
-            for timestamp, value in segment_data:
+            for timestamp, value in segment_data.points:
                 rel_time = (timestamp - start) / duration
                 rel_value = (value - min_v) / spread
                 x = round(diag.x + rel_time * (diag.width - 1))
                 y = round(diag.y + (1 - rel_value) * (diag.height - 1))
                 points.append((x, y))
                 all_screen_points.append((x, y))
+
+            if segment_data.hold_until is not None:
+                x = round(diag.x + ((segment_data.hold_until - start) / duration) * (diag.width - 1))
+                points.append((x, points[-1][1]))
 
             if len(points) > 1:
                 if line_style == "step":
@@ -685,11 +713,11 @@ def draw_plot(ctx: DrawingContext, element: dict[str, Any]) -> None:
     # Keep each entity's segments paired with its own config. Skipping entities with
     # no valid data while zipping against the full config list would otherwise shift
     # the mapping and render a series with another entity's color/width/smooth.
-    raw_data: list[tuple[list[list[tuple[datetime, float]]], dict[str, Any]]] = []
+    raw_data: list[tuple[list[_PlotSegment], dict[str, Any]]] = []
     for plot in element["data"]:
         if plot["entity"] not in all_states:
             raise ValueError(f"no data returned for entity: {plot['entity']}")
-        segments, min_v, max_v = _process_entity_segments(plot, all_states[plot["entity"]], min_v, max_v)
+        segments, min_v, max_v = _process_entity_segments(plot, all_states[plot["entity"]], min_v, max_v, plot_end=end)
         if segments:
             raw_data.append((segments, plot))
     if not raw_data:
